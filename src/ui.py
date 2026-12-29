@@ -111,11 +111,11 @@ def get_mode_icon(mode_name: str) -> str:
 
 class SESSION_PT_settings(bpy.types.Panel):
     """Settings panel"""
-    bl_idname = "MULTIUSER_SETTINGS_PT_panel"
+    bl_idname = "REALTIMECOOP_SETTINGS_PT_panel"
     bl_label = " "
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "Multiuser"
+    bl_category = "Realtime Coop"
 
     def draw_header(self, context):
         layout = self.layout
@@ -137,7 +137,7 @@ class SESSION_PT_settings(bpy.types.Panel):
 
             layout.label(text=f"{str(settings.server_name)} - {get_state_str(cli_state)}", icon_value=connection_icon.icon_id)
         else:
-            layout.label(text=f"Multi-user - v{get_version()}", icon="ANTIALIASED")
+            layout.label(text=f"Realtime Coop - v{get_version()}", icon="ANTIALIASED")
 
     def draw(self, context):
         layout = self.layout
@@ -160,7 +160,7 @@ class SESSION_PT_settings(bpy.types.Panel):
 
             # START
             row = layout.row()
-            row.label(text="3: Start the Multi-user:")
+            row.label(text="3: Start Realtime Coop:")
             if not bpy.context.preferences.system.use_online_access:
                 row = layout.row()
                 row.alert = True
@@ -257,11 +257,11 @@ class SESSION_PT_settings(bpy.types.Panel):
 
 
 class SESSION_PT_host_settings(bpy.types.Panel):
-    bl_idname = "MULTIUSER_SETTINGS_HOST_PT_panel"
+    bl_idname = "REALTIMECOOP_SETTINGS_HOST_PT_panel"
     bl_label = "Hosting"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_parent_id = 'MULTIUSER_SETTINGS_PT_panel'
+    bl_parent_id = 'REALTIMECOOP_SETTINGS_PT_panel'
     bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod
@@ -305,11 +305,11 @@ class SESSION_PT_host_settings(bpy.types.Panel):
 
 
 class SESSION_PT_advanced_settings(bpy.types.Panel):
-    bl_idname = "MULTIUSER_SETTINGS_REPLICATION_PT_panel"
+    bl_idname = "REALTIMECOOP_SETTINGS_REPLICATION_PT_panel"
     bl_label = "General Settings"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_parent_id = 'MULTIUSER_SETTINGS_PT_panel'
+    bl_parent_id = 'REALTIMECOOP_SETTINGS_PT_panel'
     bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod
@@ -412,11 +412,11 @@ class SESSION_PT_advanced_settings(bpy.types.Panel):
             log_section_row.prop(settings, 'logging_level', text="")
 
 class SESSION_PT_user(bpy.types.Panel):
-    bl_idname = "MULTIUSER_USER_PT_panel"
+    bl_idname = "REALTIMECOOP_USER_PT_panel"
     bl_label = "Online users"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_parent_id = 'MULTIUSER_SETTINGS_PT_panel'
+    bl_parent_id = 'REALTIMECOOP_SETTINGS_PT_panel'
 
     @classmethod
     def poll(cls, context):
@@ -598,11 +598,11 @@ def draw_property(context, parent, property_uuid, level=0):
 
 
 class SESSION_PT_sync(bpy.types.Panel):
-    bl_idname = "MULTIUSER_SYNC_PT_panel"
+    bl_idname = "REALTIMECOOP_SYNC_PT_panel"
     bl_label = "Synchronize"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_parent_id = 'MULTIUSER_SETTINGS_PT_panel'
+    bl_parent_id = 'REALTIMECOOP_SETTINGS_PT_panel'
     bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod
@@ -645,11 +645,11 @@ class SESSION_PT_sync(bpy.types.Panel):
 
 
 class SESSION_PT_repository(bpy.types.Panel):
-    bl_idname = "MULTIUSER_PROPERTIES_PT_panel"
+    bl_idname = "REALTIMECOOP_PROPERTIES_PT_panel"
     bl_label = "Repository"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_parent_id = 'MULTIUSER_SETTINGS_PT_panel'
+    bl_parent_id = 'REALTIMECOOP_SETTINGS_PT_panel'
     bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod
@@ -708,7 +708,7 @@ class VIEW3D_PT_overlay_session(bpy.types.Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'HEADER'
     bl_parent_id = 'VIEW3D_PT_overlay'
-    bl_label = "Multi-user"
+    bl_label = "Realtime Coop"
 
     @classmethod
     def poll(cls, context):

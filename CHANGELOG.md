@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.1
+
+Branding cleanup. No behaviour change.
+
+- The sidebar category, panel labels, notification dialog, session snapshot menu
+  entries, undo step name and log file prefix all read "Realtime Coop" instead
+  of the upstream "Multiuser".
+- Panel identifiers `MULTIUSER_*_PT_panel` renamed to `REALTIMECOOP_*_PT_panel`
+  (parent links updated with them).
+- The in-add-on documentation button opens this repository instead of the
+  upstream site.
+- Default value of the custom panel category preference is now
+  "Realtime Coop". Existing preferences keep whatever was stored, so an
+  upgraded install still shows the old tab title until it is changed in
+  Preferences > Add-ons.
+
 ## 0.9.0
 
 First release as **Realtime Coop Creation**, a fork of `multi_user` 0.8.4.

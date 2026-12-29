@@ -251,7 +251,7 @@ def setup_logging():
         start_time = datetime.now().strftime('%Y_%m_%d_%H-%M-%S')
         log_directory = os.path.join(
             settings.cache_directory,
-            f"multiuser_{start_time}.log")
+            f"realtime_coop_{start_time}.log")
 
         os.makedirs(settings.cache_directory, exist_ok=True)
 
@@ -876,8 +876,8 @@ class SessionPurgeOperator(bpy.types.Operator):
 class SessionNotifyOperator(bpy.types.Operator):
     """Dialog only operator"""
     bl_idname = "wm.session_notify_user"
-    bl_label = "Multi-user"
-    bl_description = "multiuser notification"
+    bl_label = "Realtime Coop Creation"
+    bl_description = "Realtime Coop notification"
 
     icon: bpy.props.StringProperty(default='NONE')
     title: bpy.props.StringProperty()
@@ -959,7 +959,7 @@ class SessionStopAutoSaveOperator(bpy.types.Operator):
 class SessionLoadSaveOperator(bpy.types.Operator, ImportHelper):
     bl_idname = "wm.session_load"
     bl_label = "Load session save"
-    bl_description = "Load a Multi-user session save"
+    bl_description = "Load a Realtime Coop session save"
     bl_options = {'REGISTER', 'UNDO'}
 
     # ExportHelper mixin class uses this
@@ -1246,7 +1246,7 @@ class RefreshServerStatus(bpy.types.Operator):
 class GetDoc(bpy.types.Operator):
     """Get the documentation of the addon"""
     bl_idname = "wm.session_open_documentation"
-    bl_label = "Multi-user's doc"
+    bl_label = "Realtime Coop documentation"
     bl_description = "Go to the doc of the addon"
 
     @classmethod
@@ -1255,7 +1255,7 @@ class GetDoc(bpy.types.Operator):
 
     def execute(self, context):
         assert context
-        bpy.ops.wm.url_open(url="https://slumber.gitlab.io/multi-user/index.html")
+        bpy.ops.wm.url_open(url="https://github.com/Chrisdbhr/realtime_coop#readme")
 
         return {'FINISHED'}
 
@@ -1281,11 +1281,11 @@ class FirstLaunch(bpy.types.Operator):
 
 
 def menu_func_import(self, context):
-    self.layout.operator(SessionLoadSaveOperator.bl_idname, text='Multi-user session snapshot (.db)')
+    self.layout.operator(SessionLoadSaveOperator.bl_idname, text='Realtime Coop session snapshot (.db)')
 
 
 def menu_func_export(self, context):
-    self.layout.operator(SessionSaveBackupOperator.bl_idname, text='Multi-user session snapshot (.db)')
+    self.layout.operator(SessionSaveBackupOperator.bl_idname, text='Realtime Coop session snapshot (.db)')
 
 
 classes = (

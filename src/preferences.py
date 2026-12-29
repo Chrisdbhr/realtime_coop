@@ -416,7 +416,7 @@ class SessionPrefs(bpy.types.AddonPreferences):
     # Custom panel
     panel_category: bpy.props.StringProperty(
         description="Choose a name for the category of the panel",
-        default="Multiuser",
+        default="Realtime Coop",
         update=update_panel_category
     )  # type:ignore
 

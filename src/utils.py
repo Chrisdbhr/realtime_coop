@@ -79,7 +79,7 @@ def flush_history():
     try:
         logging.debug("Flushing history")
         for i in range(bpy.context.preferences.edit.undo_steps+1):
-            bpy.ops.ed.undo_push(message="Multiuser history flush")
+            bpy.ops.ed.undo_push(message="Realtime Coop history flush")
     except RuntimeError:
         logging.error("Fail to overwrite history")
 
@@ -155,7 +155,7 @@ def get_preferences():
 
 @cache
 def get_version():
-    # Get version from multi_user/blender_manifest.toml
+    # Get version from blender_manifest.toml
     file = Path(__file__).parent.joinpath("blender_manifest.toml")
     if not file.exists():
         return "unknown"
