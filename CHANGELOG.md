@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.3
+
+Annotations existed but were never displayed, on either side.
+
+- **The viewport annotation is `Scene.annotation`.** Blender 5.x draws the
+  datablock that pointer references and gives it a user; an annotation created
+  with `bpy.data.annotations.new()` has `users == 0`, is invisible, and is
+  dropped the next time the file is saved. A peer receiving the notes got a
+  datablock nobody pointed at, which is why hundreds of annotations could exist
+  while the viewport showed none.
+  - `BlAnnotation.dump` now travels with `scenes`, the scenes whose pointer
+    references it, and `load` sets `scene.annotation` on the receiving side.
+  - `BlScene` carries the `annotation` name as well, so a scene recreated by a
+    peer points at the right datablock.
+  - `wm.session_cleanup_annotations` now rebinds a scene whose pointer is empty
+    to the annotation with the most strokes, which brings notes back on screen
+    in files already affected.
+
 ## 0.9.2
 
 Fix for annotations that stopped syncing, plus two bugs that made a first join

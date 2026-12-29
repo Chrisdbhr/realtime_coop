@@ -67,6 +67,10 @@ def build_scene():
     stroke.points.add(3)
     stroke.points.foreach_set('co', np.array([0, 0, 0, 1, 1, 1, 2, 2, 2], dtype=np.float32))
 
+    # Bind it the way drawing in the viewport does: an annotation that no scene
+    # points at is not displayed and is dropped on save.
+    scene.annotation = annotation
+
     return {"object": obj, "mesh": mesh, "material": material, "world": world,
             "annotation": annotation}
 
@@ -139,6 +143,10 @@ def snapshot():
         "materials": sorted(m.name for m in bpy.data.materials),
         "annotations": annotation_state(),
         "annotation_count": len(bpy.data.annotations),
+        "annotation_bound": (
+            bpy.context.scene.annotation.name
+            if getattr(bpy.context.scene, 'annotation', None) is not None else None
+        ),
     }
 
 

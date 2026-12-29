@@ -134,6 +134,19 @@ def main():
         checks["node uuid is name derived"] = False
         print(f"[fail] repository identity probe raised {type(e).__name__}: {e}")
 
+    # --- scene binding: the annotation the viewport actually draws ---------
+    scene = bpy.context.scene
+    scene.annotation = src
+    bound_dump = BA.BlAnnotation.dump(src)
+    checks["dump carries scene binding"] = scene.name in bound_dump["scenes"]
+
+    scene.annotation = None
+    receiver = bpy.data.annotations.new("BoundTarget")
+    BA.BlAnnotation.load(bound_dump, receiver)
+    checks["load binds the scene"] = scene.annotation is receiver
+    checks["bound dump roundtrips"] = BA.BlAnnotation.dump(receiver)["layers"] == bound_dump["layers"]
+    scene.annotation = None
+
     # --- cleanup operator ---------------------------------------------------
     try:
         empty = bpy.data.annotations.new("EmptyNotes")

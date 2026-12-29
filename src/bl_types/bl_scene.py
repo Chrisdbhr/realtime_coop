@@ -441,6 +441,14 @@ class BlScene(ReplicatedDatablock):
         gpencil_uid = data.get('grease_pencil')
         if gpencil_uid:
             datablock.grease_pencil = resolve_datablock_from_uuid(gpencil_uid, bpy.data.grease_pencils)
+
+        if hasattr(datablock, 'annotation'):
+            annotation_name = data.get('annotation')
+            annotation = bpy.data.annotations.get(annotation_name) if annotation_name else None
+            # Only point at it when it already exists: when the annotation is
+            # still being constructed the annotation dump does the binding.
+            if annotation is not None:
+                datablock.annotation = annotation
         prefs = get_preferences()
         if prefs and prefs.sync_flags.sync_render_settings:
             if 'eevee' in data.keys():
@@ -515,6 +523,14 @@ class BlScene(ReplicatedDatablock):
             scene_dumper.include_filter.append('camera')
 
         data.update(scene_dumper.dump(datablock))
+
+        # The viewport annotation pointer (Blender 5.0+). The annotation dump
+        # also carries the reverse binding, this one makes a scene that is
+        # recreated by a peer point at the right datablock.
+        data['annotation'] = (
+            datablock.annotation.name
+            if getattr(datablock, 'annotation', None) is not None else None
+        )
 
         # Master collection
         data['collection'] = {}

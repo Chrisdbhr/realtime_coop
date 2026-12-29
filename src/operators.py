@@ -1340,6 +1340,24 @@ class CleanupAnnotationsOperator(bpy.types.Operator):
         self.report(
             {'INFO'},
             f"Removed {removed_empty} empty and {removed_duplicate} duplicate annotations")
+
+        # An annotation that no scene points at is invisible and is discarded on
+        # save, so put the surviving ones back on screen.
+        remaining = sorted(
+            bpy.data.annotations,
+            key=lambda a: -sum(len(f.strokes) for l in a.layers for f in l.frames))
+        rebound = 0
+        for scene in bpy.data.scenes:
+            if not hasattr(scene, 'annotation'):
+                continue
+            if scene.annotation is None and remaining:
+                scene.annotation = remaining[0]
+                rebound += 1
+
+        if rebound:
+            self.report(
+                {'INFO'},
+                f"{rebound} scene(s) bound to {remaining[0].name}")
         return {'FINISHED'}
 
 

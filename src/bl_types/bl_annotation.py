@@ -216,6 +216,20 @@ def annotation_signature(datablock):
     )
 
 
+def dump_scene_bindings(datablock):
+    """Scenes whose viewport annotation pointer points at this datablock.
+
+    Blender 5.x keeps the annotation the viewport draws in ``Scene.annotation``.
+    An annotation that is not referenced that way has no users, is invisible in
+    the viewport, and is dropped the next time the file is saved, so the binding
+    travels with the annotation itself.
+    """
+    return [
+        scene.name for scene in bpy.data.scenes
+        if getattr(scene, 'annotation', None) == datablock
+    ]
+
+
 class BlAnnotation(ReplicatedDatablock):
     bl_id = "annotations"
     bl_class = bpy.types.Annotation
@@ -239,6 +253,7 @@ class BlAnnotation(ReplicatedDatablock):
         return {
             'name': datablock.name,
             'layers': [dump_layer(layer) for layer in datablock.layers],
+            'scenes': dump_scene_bindings(datablock),
         }
 
     @staticmethod
@@ -253,6 +268,13 @@ class BlAnnotation(ReplicatedDatablock):
 
         for layer_data in data.get('layers', []):
             load_layer(layer_data, datablock)
+
+        # Bind to the receiving scenes so the notes are actually drawn and so
+        # the datablock keeps a user instead of vanishing on the next save.
+        for scene_name in data.get('scenes', []):
+            scene = bpy.data.scenes.get(scene_name)
+            if scene is not None and getattr(scene, 'annotation', None) != datablock:
+                scene.annotation = datablock
 
     @staticmethod
     def resolve(data: dict) -> object:
