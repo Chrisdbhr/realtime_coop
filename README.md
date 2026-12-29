@@ -20,12 +20,21 @@ across machines.
 
 - **Annotations replicate on Blender 5.x.** New `bl_types/bl_annotation.py`
   plus a rewritten `AnnotationUpdates` timer. A commit is sent once the stroke
-  stops growing, not on every tick.
+  stops growing, not on every tick. Notes are merged by stroke content, so two
+  peers drawing into the same annotation do not lose each other's strokes.
+- **Annotations survive rejoins.** They are roots of the session index; when a
+  peer appears the host pushes the full annotation and refreshes the server
+  snapshot. Empty/duplicate annotations left by older versions are cleaned
+  automatically on load and before hosting.
 - **Textures resolve across machines.** Image paths look for the local cache
-  first, and a relative `//path` that only resolves on the author's machine no
-  longer wins over the shared cache.
+  first, then next to the blend; a missing source now skips the file transfer
+  instead of aborting host sync.
+- **Long sessions stay alive.** Timers tolerate transient errors, node caches
+  are pruned, stuck nodes are reported, and image nodes only commit when their
+  translation changed (they used to re-push every texture on every tick).
 - **Cache directories are created before writing**, so a received file no
-  longer fails silently with `FileNotFoundError`.
+  longer fails silently with `FileNotFoundError`. Selecting a non-empty cache
+  folder no longer recurses into a stack overflow.
 - **`//relative` file names** are handled correctly; `Path("//a.png").name`
   returns an empty string on Windows.
 - Fixes: duplicated `compute_delta` in `bl_gpencil.py`, `UV_PROJECT`
@@ -65,6 +74,9 @@ blender --background --python-exit-code 1 --python tests/test_annotation_roundtr
 
 It skips with exit code 0 when the extension is not enabled in the profile.
 
+The two-instance stress run (real `w-desert.blend`, peer rejoin, snapshot and
+image comparison) is documented in `tests/harness/README.md`.
+
 ## Host the repository for peers
 
 Releases are published by `.github/workflows/release.yml`: pushing a `v*` tag
@@ -83,8 +95,8 @@ After that Blender notifies them when a new version appears.
 
 ```powershell
 # 1. bump "version" in src/blender_manifest.toml
-git commit -am "chore: release 0.9.1"
-git tag v0.9.1
+git commit -am "chore: release 0.9.4"
+git tag v0.9.4
 git push origin main --tags
 ```
 

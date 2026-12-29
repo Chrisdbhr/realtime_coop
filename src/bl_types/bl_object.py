@@ -583,6 +583,15 @@ class BlObject(ReplicatedDatablock):
         if data_type != "EMPTY" and object_data is None:
             raise Exception(f"Fail to load object {data['name']})")
 
+        # A node may arrive twice with different uuids after a reconnect or a
+        # registration race. Reusing the object of the same name keeps Blender
+        # from silently creating "Cube.001", "Cube.002", ... and splitting the
+        # scene between peers.
+        existing = bpy.data.objects.get(object_name)
+        if existing is not None:
+            logging.debug(f"Construct object {object_name}: reusing local object")
+            return existing
+
         return bpy.data.objects.new(object_name, object_data)
 
     @staticmethod
@@ -906,7 +915,10 @@ class BlObject(ReplicatedDatablock):
     @staticmethod
     def resolve(data: dict) -> object:
         uuid = data.get("uuid")
-        return resolve_datablock_from_uuid(uuid, bpy.data.objects)
+        found = resolve_datablock_from_uuid(uuid, bpy.data.objects)
+        if found is None:
+            found = bpy.data.objects.get(data.get("name"))
+        return found
 
 
 _type = bpy.types.Object

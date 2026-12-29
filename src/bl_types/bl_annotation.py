@@ -20,6 +20,8 @@
 #   Scene.grease_pencil was removed and annotations became a stand-alone
 #   datablock type (bpy.types.Annotation, bpy.data.annotations).
 
+import hashlib
+import json
 import logging
 from uuid import UUID, uuid5
 
@@ -47,6 +49,20 @@ def annotation_uuid(name):
     return str(uuid5(ANNOTATION_UUID_NAMESPACE, name))
 
 
+def _initial_node_data(repository, datablock, uuid):
+    """Minimal node data that lets a first commit produce a real diff.
+
+    Storing the full dump here would make the next commit compare equal and
+    report "Nothing to commit": the node stays ADDED and is never pushed as a
+    Commit, so a peer never receives it. Only the type id is needed until then.
+    """
+    full = repository.rdp.dump(datablock, stamp_uuid=uuid)
+    return {
+        'type_id': full.get('type_id', type(datablock).__name__),
+        'name': datablock.name,
+    }
+
+
 def ensure_annotation_node(repository, datablock):
     """Return the graph node for an annotation, creating a stable one if needed.
 
@@ -62,6 +78,8 @@ def ensure_annotation_node(repository, datablock):
     node = repository.graph.get(uuid)
     if node is not None:
         node.instance = datablock
+        if not node.data:
+            node.data = _initial_node_data(repository, datablock, node.uuid)
         try:
             datablock.uuid = uuid
         except AttributeError:
@@ -74,6 +92,8 @@ def ensure_annotation_node(repository, datablock):
         node = repository.graph.get(previous)
         if node is not None:
             node.instance = datablock
+            if not node.data:
+                node.data = _initial_node_data(repository, datablock, node.uuid)
             return node
 
     node = Node(
@@ -87,6 +107,10 @@ def ensure_annotation_node(repository, datablock):
         datablock.uuid = uuid
     except AttributeError:
         pass
+    # A Node created by hand has no data until it is committed; repository
+    # code (heads/index_sorted) reads data["type_id"], so populate the type id
+    # but keep the payload minimal so the first commit still has a diff.
+    node.data = _initial_node_data(repository, datablock, uuid)
     repository.do_commit(node)
     logging.debug(f"Registering annotation {datablock.name} as {uuid}")
     return node
@@ -159,6 +183,24 @@ def dump_frame(frame):
     }
 
 
+def stroke_key_data(stroke_data):
+    digest = hashlib.blake2b(digest_size=8)
+    digest.update(str(stroke_data.get('display_mode', '')).encode('ascii', 'replace'))
+    digest.update(stroke_data.get('points', b'') or b'')
+    return digest.hexdigest()
+
+
+def stroke_key(stroke):
+    """Content identity of a stroke, used to merge instead of replace."""
+    return stroke_key_data(dump_stroke(stroke))
+
+
+def apply_layer_scalars(layer, layer_data):
+    scalars = {k: v for k, v in layer_data.items() if k in LAYER_PROPERTIES}
+    if scalars:
+        Loader().load(layer, scalars)
+
+
 def load_frame(frame_data, layer):
     frame = layer.frames.new(frame_data['frame_number'])
     for stroke_data in frame_data.get('strokes', []):
@@ -197,23 +239,172 @@ def load_layer(layer_data, datablock):
 
 
 def annotation_signature(datablock):
-    """Cheap structural fingerprint used to detect drawing progress.
+    """Fingerprint of the annotation content, coordinates included.
 
-    Only sizes and identifiers are read, never point coordinates, so this can
-    run every timer tick without touching the stroke buffers. Two equal
-    signatures a tick apart mean the user stopped drawing.
+    Only sizes and identifiers are not enough: erasing a stroke or moving the
+    points of an existing one keeps the point count but changes what the user
+    sees, and the change would never be pushed. Reading the coordinate buffers
+    of a normal annotation costs well under a millisecond, which is cheap next
+    to the commit it guards.
     """
-    return tuple(
-        (
-            layer.info,
-            len(layer.frames),
-            tuple(
-                (frame.frame_number, tuple(len(stroke.points) for stroke in frame.strokes))
-                for frame in layer.frames
-            ),
-        )
+    digest = hashlib.blake2b(digest_size=8)
+    for layer in datablock.layers:
+        digest.update(layer.info.encode('utf-8', 'replace'))
+        digest.update(b'\0')
+        digest.update(json.dumps([
+            round(float(layer.annotation_opacity), 4),
+            [round(float(c), 4) for c in layer.color],
+            round(float(layer.thickness), 4),
+            bool(layer.show_in_front),
+            bool(layer.annotation_hide),
+            bool(layer.lock),
+        ]).encode())
+        for frame in layer.frames:
+            digest.update(frame.frame_number.to_bytes(4, 'little', signed=True))
+            for stroke in frame.strokes:
+                digest.update(stroke.display_mode.encode('ascii', 'replace'))
+                count = len(stroke.points)
+                digest.update(count.to_bytes(4, 'little'))
+                if count:
+                    buffer = np.empty(count * 3, dtype=np.float32)
+                    stroke.points.foreach_get('co', buffer)
+                    digest.update(buffer.tobytes())
+    return digest.hexdigest()
+
+
+def annotation_stroke_count(datablock):
+    return sum(
+        len(frame.strokes)
         for layer in datablock.layers
+        for frame in layer.frames
     )
+
+
+def annotation_point_count(datablock):
+    return sum(
+        len(stroke.points)
+        for layer in datablock.layers
+        for frame in layer.frames
+        for stroke in frame.strokes
+    )
+
+
+def annotation_scenes(datablock):
+    return [
+        scene for scene in bpy.data.scenes
+        if getattr(scene, 'annotation', None) == datablock
+    ]
+
+
+def _annotation_layers_signature(datablock):
+    """Content signature used to detect exact duplicates.
+
+    The scene binding is deliberately excluded: the same notes bound to two
+    scenes are still the same notes, and the binding is moved to the survivor
+    before the copy is removed.
+    """
+    return json.dumps(
+        BlAnnotation.dump(datablock).get('layers', []),
+        sort_keys=True,
+        default=repr,
+    )
+
+
+def cleanup_annotations(remove_empty=True, remove_duplicates=True, rebind=True):
+    """Remove empty/unreferenced annotations and exact duplicate content.
+
+    Only annotations that carry no strokes, are not referenced by a scene and
+    have no other user are considered empty: a blank note the user is about to
+    draw on is kept as long as it is bound. Duplicates are detected by the
+    dumped layers, so two notes with different content are never merged.
+
+    Returns a dict of counters, meant for logging and for the operator report.
+    """
+    stats = {
+        'empty': 0,
+        'duplicate': 0,
+        'rebound': 0,
+        'bound': 0,
+        'kept': 0,
+    }
+
+    annotations = list(bpy.data.annotations)
+    if not annotations:
+        return stats
+
+    # Keep the most valuable copy: one that a scene points at, then the one
+    # with the most strokes. That ordering decides which duplicate survives.
+    def keep_key(annotation):
+        return (
+            len(annotation_scenes(annotation)) == 0,
+            -annotation_stroke_count(annotation),
+            annotation.name,
+        )
+
+    ordered = sorted(annotations, key=keep_key)
+    seen = {}
+
+    for annotation in ordered:
+        bound_scenes = annotation_scenes(annotation)
+
+        if remove_empty and not bound_scenes \
+                and annotation.users == 0 \
+                and annotation_stroke_count(annotation) == 0:
+            logging.debug(
+                f"Auto cleanup: removing empty annotation {annotation.name}")
+            bpy.data.annotations.remove(annotation)
+            stats['empty'] += 1
+            continue
+
+        if not remove_duplicates:
+            stats['kept'] += 1
+            continue
+
+        signature = _annotation_layers_signature(annotation)
+        survivor = seen.get(signature)
+        if survivor is None:
+            seen[signature] = annotation
+            stats['kept'] += 1
+            continue
+
+        # Move every scene that pointed at the copy to the survivor before the
+        # copy disappears, otherwise those scenes would lose their notes.
+        for scene in bound_scenes:
+            scene.annotation = survivor
+            stats['rebound'] += 1
+        logging.debug(
+            f"Auto cleanup: removing duplicate {annotation.name} "
+            f"(same content as {survivor.name})")
+        bpy.data.annotations.remove(annotation)
+        stats['duplicate'] += 1
+
+    if rebind:
+        remaining = sorted(
+            bpy.data.annotations,
+            key=lambda a: (-annotation_stroke_count(a), a.name),
+        )
+        if remaining:
+            for scene in bpy.data.scenes:
+                if not hasattr(scene, 'annotation'):
+                    continue
+                if scene.annotation is None:
+                    scene.annotation = remaining[0]
+                    stats['bound'] += 1
+
+    return stats
+
+
+def log_cleanup(stats, reason):
+    total = stats['empty'] + stats['duplicate']
+    if total or stats['bound']:
+        logging.info(
+            f"Auto cleanup ({reason}): removed {stats['empty']} empty and "
+            f"{stats['duplicate']} duplicate annotations, rebound "
+            f"{stats['rebound']} scene pointers, bound {stats['bound']} "
+            f"scene(s), kept {stats['kept']}")
+    else:
+        logging.debug(f"Auto cleanup ({reason}): nothing to do")
+    return total
 
 
 def dump_scene_bindings(datablock):
@@ -224,15 +415,17 @@ def dump_scene_bindings(datablock):
     the viewport, and is dropped the next time the file is saved, so the binding
     travels with the annotation itself.
     """
-    return [
-        scene.name for scene in bpy.data.scenes
-        if getattr(scene, 'annotation', None) == datablock
-    ]
+    return [scene.name for scene in annotation_scenes(datablock)]
 
 
 class BlAnnotation(ReplicatedDatablock):
     bl_id = "annotations"
     bl_class = bpy.types.Annotation
+    # Annotations have no scene back-reference and are not reachable through
+    # another datablock's dependencies. Marking them as roots makes them part
+    # of the session index, so they also survive a peer rejoin (a snapshot only
+    # carries nodes reachable from the roots).
+    is_root = True
     bl_check_common = False
     bl_icon = 'GREASEPENCIL'
     bl_reload_parent = False
@@ -261,20 +454,58 @@ class BlAnnotation(ReplicatedDatablock):
         if datablock is None:
             return
 
-        # Strokes are rebuilt from scratch: annotations have no stable handle
-        # per stroke across peers, so merging would duplicate geometry.
-        while len(datablock.layers):
-            datablock.layers.remove(datablock.layers[0])
+        # Merge by stroke content instead of rebuilding from scratch. Two peers
+        # can draw into the same annotation between two commits; replacing the
+        # layers discarded the strokes that were not in the incoming dump, and
+        # the notes silently lost content. Additions from both sides are
+        # unioned here; a stroke that was erased locally is not resurrected as
+        # long as the other peer does not still have it.
+        local_layers = {layer.info: layer for layer in datablock.layers}
 
         for layer_data in data.get('layers', []):
-            load_layer(layer_data, datablock)
+            info = layer_data.get('info') or 'Note'
+            layer = local_layers.get(info)
+            if layer is None:
+                layer = load_layer(layer_data, datablock)
+                local_layers[info] = layer
+                continue
+
+            apply_layer_scalars(layer, layer_data)
+
+            local_frames = {frame.frame_number: frame for frame in layer.frames}
+            for frame_data in layer_data.get('frames', []):
+                number = frame_data['frame_number']
+                frame = local_frames.get(number)
+                if frame is None:
+                    frame = load_frame(frame_data, layer)
+                    local_frames[number] = frame
+                    continue
+
+                existing = {stroke_key(stroke) for stroke in frame.strokes}
+                for stroke_data in frame_data.get('strokes', []):
+                    key = stroke_key_data(stroke_data)
+                    if key in existing:
+                        continue
+                    load_stroke(stroke_data, frame.strokes.new())
+                    existing.add(key)
 
         # Bind to the receiving scenes so the notes are actually drawn and so
         # the datablock keeps a user instead of vanishing on the next save.
+        # Never steal a scene pointer that already references another
+        # annotation: several annotations can be replicated, but a scene draws
+        # exactly one, and two peers rebinding each other's notes would make
+        # the visible annotation flip back and forth.
         for scene_name in data.get('scenes', []):
             scene = bpy.data.scenes.get(scene_name)
-            if scene is not None and getattr(scene, 'annotation', None) != datablock:
+            if scene is None:
+                continue
+            current = getattr(scene, 'annotation', None)
+            if current is None:
                 scene.annotation = datablock
+            elif current != datablock:
+                logging.debug(
+                    f"Annotation {datablock.name}: scene {scene.name} already "
+                    f"shows {current.name}, not stealing the pointer")
 
     @staticmethod
     def resolve(data: dict) -> object:

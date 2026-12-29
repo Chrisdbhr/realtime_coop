@@ -20,7 +20,7 @@
 
 
 import logging
-import sys
+import time
 import traceback
 import bpy
 from replication.constants import (FETCHED, RP_COMMON, STATE_ACTIVE,
@@ -30,6 +30,7 @@ from replication.interface import session
 from replication import porcelain
 
 from . import utils
+from .logs import TRACE, trace
 from .presence import (UserFrustumWidget, UserNameWidget, UserModeWidget, UserSelectionWidget,
                        generate_user_camera, get_view_matrix, refresh_3d_view,
                        refresh_sidebar_view, presence_viewer)
@@ -62,6 +63,7 @@ class Timer(object):
 
     def __init__(self, timeout=10, id=None):
         self._timeout = timeout
+        self._errors = 0
         self.is_running = False
         self.id = id if id else self.__class__.__name__
 
@@ -82,11 +84,19 @@ class Timer(object):
         try:
             self.execute()
         except Exception as e:
-            logging.error(e)
-            self.unregister()
-            traceback.print_exc()
-            session.disconnect(reason=f"Error during timer {self.id} execution")
+            self._errors += 1
+            logging.exception(
+                f"Timer {self.id} failed "
+                f"({self._errors}/{self.max_consecutive_errors}): {e}")
+            if self._errors >= self.max_consecutive_errors:
+                self.unregister()
+                if session:
+                    session.disconnect(
+                        reason=f"Error during timer {self.id} execution")
+            elif self.is_running:
+                return self._timeout
         else:
+            self._errors = 0
             if self.is_running:
                 return self._timeout
 
@@ -102,7 +112,7 @@ class Timer(object):
             logging.info(f"Unregistering {self.id}")
             bpy.app.timers.unregister(self.main)
 
-        del timers_registry[self.id]
+        timers_registry.pop(self.id, None)
         self.is_running = False
 
 
@@ -182,6 +192,7 @@ class AnnotationUpdates(Timer):
     def __init__(self, timeout=0.4):
         self._signatures = {}
         self._committed = {}
+        self._blocked = set()
         self._settings = utils.get_preferences()
 
         super().__init__(timeout)
@@ -203,6 +214,28 @@ class AnnotationUpdates(Timer):
 
         return node.uuid if node else None
 
+    def prune(self):
+        """Drop cached state for annotations that no longer exist."""
+        from .bl_types.bl_annotation import annotation_uuid
+
+        alive = set()
+        repository = session.repository if session else None
+        for datablock in bpy.data.annotations:
+            uuid = getattr(datablock, 'uuid', None)
+            if uuid:
+                alive.add(uuid)
+            alive.add(annotation_uuid(datablock.name))
+            if repository is not None:
+                node = repository.get_node_by_datablock(datablock)
+                if node is not None:
+                    alive.add(node.uuid)
+
+        for cache in (self._signatures, self._committed):
+            for key in list(cache):
+                if key not in alive:
+                    del cache[key]
+        return len(alive)
+
     def execute(self):
         if not (session and session.state == STATE_ACTIVE):
             return
@@ -210,10 +243,16 @@ class AnnotationUpdates(Timer):
         if not hasattr(bpy.types, 'Annotation'):
             return
 
+        from .bl_types.bl_annotation import (
+            annotation_point_count, annotation_stroke_count, annotation_uuid)
+
+        alive = set()
+
         for datablock in bpy.data.annotations:
             uuid = self._ensure_node(datablock)
             if not uuid:
                 continue
+            alive.add(uuid)
 
             node = session.repository.graph.get(uuid)
             if node is None:
@@ -222,9 +261,17 @@ class AnnotationUpdates(Timer):
             signature = self._annotation_signature(datablock)
             previous = self._signatures.get(uuid)
             self._signatures[uuid] = signature
+            if logging.getLogger().isEnabledFor(TRACE):
+                trace(f"tick {datablock.name} uuid={uuid[:8]} "
+                      f"owner={node.owner} sig={signature[:8]} "
+                      f"prev={str(previous)[:8]} "
+                      f"committed={str(self._committed.get(uuid))[:8]}")
 
-            # Still drawing: the point count moved since the last tick.
+            # Still drawing: the content moved since the last tick.
             if previous != signature:
+                if logging.getLogger().isEnabledFor(TRACE):
+                    trace(f"annotation {datablock.name} changed "
+                          f"{str(previous)[:8]} -> {signature[:8]}")
                 continue
 
             if self._committed.get(uuid) == signature:
@@ -245,8 +292,15 @@ class AnnotationUpdates(Timer):
                     continue
 
             if node.owner != self._settings.username:
+                if node.owner not in (None, RP_COMMON) and uuid not in self._blocked:
+                    logging.debug(
+                        f"Annotation {datablock.name} is owned by {node.owner}; "
+                        f"local changes wait for the lock")
+                    self._blocked.add(uuid)
                 continue
+            self._blocked.discard(uuid)
 
+            started = time.perf_counter()
             try:
                 porcelain.commit(session.repository, uuid)
                 porcelain.push(session.repository, 'origin', uuid)
@@ -256,7 +310,12 @@ class AnnotationUpdates(Timer):
                 continue
 
             self._committed[uuid] = signature
-            logging.debug(f"Pushed annotation {datablock.name}")
+            elapsed = (time.perf_counter() - started) * 1000.0
+            logging.debug(
+                f"Pushed annotation {datablock.name} "
+                f"strokes={annotation_stroke_count(datablock)} "
+                f"points={annotation_point_count(datablock)} "
+                f"in {elapsed:.1f}ms")
 
             porcelain.unlock(
                 session.repository,
@@ -264,6 +323,12 @@ class AnnotationUpdates(Timer):
                 ignore_warnings=True,
                 affect_dependencies=False
             )
+
+        # An annotation deleted locally must not keep a cache entry forever.
+        for cache in (self._signatures, self._committed):
+            for key in list(cache):
+                if key not in alive:
+                    del cache[key]
 
 
 class DynamicRightSelectTimer(Timer):
@@ -281,16 +346,19 @@ class DynamicRightSelectTimer(Timer):
                 self._user = session.online_users.get(settings.username)
 
             if self._user:
+                view_layer = bpy.context.view_layer
+                if view_layer is None:
+                    return
                 current_selection = set(utils.get_selected_objects(
                     bpy.context.scene,
-                    bpy.data.window_managers['WinMan'].windows[0].view_layer
+                    view_layer
                 ))
                 if current_selection != self._last_selection:
                     to_lock = list(current_selection.difference(self._last_selection))
                     to_release = list(self._last_selection.difference(current_selection))
                     instances_to_lock = list()
 
-                    for node_id in to_lock:
+                    for node_id in list(to_lock):
                         node = session.repository.graph.get(node_id)
                         if node and hasattr(node,'data'):
                             instance_mode = node.data.get('instance_type')
@@ -405,6 +473,12 @@ class ClientUpdate(Timer):
                 local_user = session.online_users.get(settings.username)
                 current_view_corners = generate_user_camera()
 
+                # Drop cached metadata of users that left; a long session would
+                # otherwise keep every peer that ever joined.
+                for username in list(self.users_metadata):
+                    if username not in session.online_users:
+                        del self.users_metadata[username]
+
                 # Init client metadata
                 if not local_user_metadata or 'color' not in local_user_metadata.keys():
                     metadata = {
@@ -422,7 +496,7 @@ class ClientUpdate(Timer):
 
                 # Update client representation
                 # Update client current scene
-                elif scene_current != local_user_metadata['scene_current']:
+                elif scene_current != local_user_metadata.get('scene_current'):
                     local_user_metadata['scene_current'] = scene_current
                     porcelain.update_user_metadata(session.repository, local_user_metadata)
                 elif 'view_corners' in local_user_metadata and current_view_corners != local_user_metadata['view_corners']:
@@ -430,7 +504,7 @@ class ClientUpdate(Timer):
                     local_user_metadata['view_matrix'] = get_view_matrix(
                     )
                     porcelain.update_user_metadata(session.repository, local_user_metadata)
-                elif bpy.context.mode != local_user_metadata['mode_current']:
+                elif bpy.context.mode != local_user_metadata.get('mode_current'):
                     local_user_metadata['mode_current'] = bpy.context.mode
                     porcelain.update_user_metadata(session.repository, local_user_metadata)
 
@@ -447,12 +521,69 @@ class SessionUserSync(Timer):
     def __init__(self, timeout=1):
         super().__init__(timeout)
         self.settings = utils.get_preferences()
+        self._known_users = None
+        self._refresh_until = 0.0
+        self._last_refresh = 0.0
+
+    def _push_annotations_to_new_peer(self, new_users):
+        """Send the current annotation content as a full node, not a delta.
+
+        The server keeps the initial snapshot forever and only broadcasts later
+        commits. A peer that joins (or rejoins) therefore starts from the notes
+        as they were when the session was hosted, and the extras created in the
+        meantime arrive only if they were first pushed as full nodes. Forcing a
+        full push when someone new appears brings annotations up to date and
+        refreshes the server copy for the next rejoin.
+        """
+        runtime = getattr(bpy.context.window_manager, "session", None)
+        if runtime is None or not getattr(runtime, "is_host", False):
+            return
+
+        from .bl_types.bl_annotation import ensure_annotation_node
+
+        def stroke_count_layers(layers):
+            return sum(len(frame.get('strokes', []))
+                       for layer in layers for frame in layer.get('frames', []))
+
+        for annotation in bpy.data.annotations:
+            try:
+                node = ensure_annotation_node(session.repository, annotation)
+                porcelain.commit(session.repository, node.uuid)
+                local_strokes = sum(
+                    len(frame.strokes)
+                    for layer in annotation.layers for frame in layer.frames)
+                node_strokes = stroke_count_layers(
+                    (node.data or {}).get('layers', []))
+                logging.info(
+                    f"Pushing full annotation {annotation.name} "
+                    f"local={local_strokes} node={node_strokes} "
+                    f"instance={'same' if node.instance is annotation else 'other'} "
+                    f"state={node.state}")
+                porcelain.push(session.repository, 'origin', node.uuid, force=True)
+                logging.info(
+                    f"Pushed full annotation {annotation.name} for new peer(s) "
+                    f"{sorted(new_users)}")
+            except Exception as e:
+                logging.warning(
+                    f"Could not push annotation {annotation.name} to new peer: {e}")
 
     def execute(self):
         if session and presence_viewer:
             # sync online users
             session_users = session.online_users
             ui_users = bpy.context.window_manager.online_users
+
+            current_users = set(session_users.keys())
+            self._known_users = self._known_users or set(current_users)
+            new_users = current_users - self._known_users - {self.settings.username}
+            if new_users:
+                self._refresh_until = time.time() + 30.0
+                self._last_refresh = 0.0
+            now = time.time()
+            if now < self._refresh_until and now - self._last_refresh >= 5.0:
+                self._push_annotations_to_new_peer(new_users or {"refresh"})
+                self._last_refresh = now
+            self._known_users = current_users
 
             for index, user in enumerate(ui_users):
                 if user.username not in session_users.keys() and \
@@ -478,3 +609,62 @@ class SessionUserSync(Timer):
                             f"{user}_name", UserNameWidget(user))
                         presence_viewer.add_widget(
                             f"{user}_mode", UserModeWidget(user))
+
+
+class SessionMaintenanceTimer(Timer):
+    """Periodic housekeeping and health trace for long sessions.
+
+    Two things grow without bound in a session that runs for hours: the
+    per-annotation caches and the set of nodes waiting to be applied. The
+    caches are pruned here, and a node that stays FETCHED for too long is
+    reported instead of being silently stuck.
+    """
+
+    def __init__(self, timeout=30):
+        super().__init__(timeout)
+        self._pending_since = {}
+        self._last_report = 0.0
+        self._last_prune = 0.0
+
+    def execute(self):
+        if not (session and session.state == STATE_ACTIVE):
+            return
+
+        now = time.time()
+        repo = session.repository
+
+        if now - self._last_prune >= 30:
+            self._last_prune = now
+            annotation_timer = timers_registry.get('AnnotationUpdates')
+            if annotation_timer and hasattr(annotation_timer, 'prune'):
+                annotation_timer.prune()
+
+        fetched = set()
+        states = {}
+        for node in repo.graph.values():
+            states[node.state] = states.get(node.state, 0) + 1
+            if node.state == FETCHED:
+                fetched.add(node.uuid)
+                self._pending_since.setdefault(node.uuid, now)
+
+        for node_id in list(self._pending_since):
+            if node_id not in fetched:
+                del self._pending_since[node_id]
+
+        stalled = [
+            node_id for node_id, since in self._pending_since.items()
+            if now - since > 30
+        ]
+        if stalled:
+            logging.warning(
+                f"Session health: {len(stalled)} node(s) stuck in FETCHED for "
+                f"more than 30s: {[u[:8] for u in stalled[:8]]}")
+
+        if now - self._last_report >= 55:
+            self._last_report = now
+            logging.debug(
+                f"Session health: nodes={len(repo.graph.store)} "
+                f"states={states} annotations={len(bpy.data.annotations)} "
+                f"pending={len(fetched)} "
+                f"applied={len(shared_data.session.applied_updates)} "
+                f"timers={sorted(timers_registry)}")

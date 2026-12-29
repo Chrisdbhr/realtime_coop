@@ -106,17 +106,20 @@ class BlFile(ReplicatedDatablock):
             'name': datablock.name,
         }
 
-        logging.info(f"Reading {datablock.name} content: {datablock.stat().st_size} bytes")
+        try:
+            size = datablock.stat().st_size
+        except OSError as e:
+            logging.warning(f"{datablock} is missing, skipping transfer ({e})")
+            return data
+
+        logging.info(f"Reading {datablock.name} content: {size} bytes")
 
         try:
             file = open(datablock, "rb")
             data['file'] = file.read()
-
             file.close()
-        except IOError:
-            logging.warning(f"{datablock} doesn't exist, skipping")
-        else:
-            file.close()
+        except OSError as e:
+            logging.warning(f"{datablock} doesn't exist, skipping ({e})")
 
         return data
 
@@ -125,6 +128,10 @@ class BlFile(ReplicatedDatablock):
         """
         Writing the file
         """
+
+        if 'file' not in data:
+            logging.warning(f"{datablock} has no payload, skipping")
+            return
 
         try:
             ensure_cache_parent(datablock)
@@ -153,8 +160,13 @@ class BlFile(ReplicatedDatablock):
             if not data:
                 return True
 
-            memory_size = sys.getsizeof(data['file'])-33
-            disk_size = datablock.stat().st_size
+            try:
+                memory_size = sys.getsizeof(data['file'])-33
+                disk_size = datablock.stat().st_size
+            except OSError:
+                # The file disappeared; keep the node around and let dump()
+                # decide whether there is anything to send.
+                return True
 
             if memory_size != disk_size:
                 return True

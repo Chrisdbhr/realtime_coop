@@ -36,8 +36,60 @@ object transform, first mesh vertex, material base colour, world colour, and the
 full annotation tree (stroke count plus a digest of every stroke's coordinates).
 
 `host.py` locks the Box before editing, which is what selecting it in the
-viewport does. Without that lock the depsgraph handler skips the commit, because
-it only commits datablocks the local user owns.
+viewport does. Without a lock the depsgraph handler only commits datablocks
+owned by the local user or `COMMON`.
 
 Expected result: every field matches, `annotation_count` is 1 on both sides, and
 no timer raises (the harness prints `no timer errors` per phase).
+
+## w-desert stress run
+
+`wdesert_host.py` and `wdesert_client.py` run the longer scenario used to
+validate 0.9.4. Both processes open a **copy** of `w-desert.blend` (copy the
+three `w-desert*.png` textures next to it), so the original file is never
+touched. They synchronize through marker files in `RC_RUN`:
+
+```powershell
+$run = "$env:TEMP\opencode\rc-test\run-stress"
+Copy-Item "C:\projetos\g-resultarias\graphics\worlds\w-desert.blend" "$run\host.blend"
+Copy-Item "C:\projetos\g-resultarias\graphics\worlds\w-desert.blend" "$run\client.blend"
+Copy-Item "C:\projetos\g-resultarias\graphics\worlds\w-desert*.png" $run
+
+$env:RC_RUN = $run
+$env:RC_PORT = "5650"
+$env:REALTIME_COOP_LOG_LEVEL = "TRACE"   # or DEBUG
+$env:BLENDER_USER_CONFIG = "...\cfg-a"; $env:BLENDER_USER_EXTENSIONS = "...\ext-a"
+Start-Process $b -ArgumentList @("--background", "$run\host.blend", "--python", "wdesert_host.py") -WindowStyle Hidden
+
+Start-Sleep -Seconds 5
+$env:BLENDER_USER_CONFIG = "...\cfg-b"; $env:BLENDER_USER_EXTENSIONS = "...\ext-b"
+Start-Process $b -ArgumentList @("--background", "$run\client.blend", "--python", "wdesert_client.py") -Wait
+```
+
+Phases: host creates seven objects, a material and notes; client joins and
+creates three objects, a material and notes; both edit existing geometry and the
+shared annotation; the client adds more objects and edits the host's notes; then
+the client quits and rejoins; finally the host edits once more. Both sides save
+`*-final.blend` / `*-post.blend` and JSON snapshots.
+
+Validation:
+
+```powershell
+python tests\harness\compare_snapshots.py $run\host-final.json $run\client-final.json
+python tests\harness\compare_snapshots.py $run\host-post.json $run\client-post.json
+
+blender --background --factory-startup --python tests\harness\photo_render.py -- `
+  $run\host-post.blend $run\host-render.png $run\host-annotations.png $run\host-photo.json
+# ... same for client ...
+
+blender --background --factory-startup --python tests\harness\compare_images.py -- `
+  $run\host-render.png $run\client-render.png
+blender --background --factory-startup --python tests\harness\compare_images.py -- `
+  $run\host-annotations.png $run\client-annotations.png
+```
+
+The annotation raster is generated from the saved strokes, so `IMAGE MATCH` is
+visual proof that both files carry the same notes. The scene render is compared
+with a small tolerance because EEVEE is not bit-exact between processes.
+`REALTIME_COOP_LOG_LEVEL=TRACE` enables the per-tick annotation lines; the
+server subprocess is started at DEBUG or above because it has no TRACE level.

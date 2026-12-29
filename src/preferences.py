@@ -100,15 +100,15 @@ def update_ip(self, context):
 
 def update_directory(self, context):
     new_dir = Path(self.cache_directory)
-    if new_dir.exists() and any(Path(self.cache_directory).iterdir()):
-        logging.error("The folder is not empty, choose another one.")
-        # Blender 5.x rejects id-property assignment on add-on preferences
-        # ("id properties not supported for this type"), so assign the
-        # declared property instead of using the self[name] form.
-        self.cache_directory = DEFAULT_CACHE_DIR
-    elif not new_dir.exists():
+    if not new_dir.exists():
         logging.info("Target cache folder doesn't exist, creating it.")
         os.makedirs(self.cache_directory, exist_ok=True)
+    else:
+        # A cache directory is expected to accumulate logs and transferred
+        # files. Rejecting a non-empty folder and assigning the property from
+        # inside its own update callback used to recurse until Blender crashed
+        # with a stack overflow.
+        logging.debug(f"Using existing cache directory {self.cache_directory}")
 
 
 def set_log_level(self, value):
@@ -260,6 +260,13 @@ class SessionPrefs(bpy.types.AddonPreferences):
         subtype="DIR_PATH",
         default=DEFAULT_CACHE_DIR,
         update=update_directory)  # type:ignore
+    auto_cleanup_annotations: bpy.props.BoolProperty(
+        name="Auto clean annotations",
+        description=(
+            "On file load and before hosting: remove annotations with no "
+            "strokes and no scene, remove exact duplicate content, and bind "
+            "a scene whose annotation pointer is empty"),
+        default=True)  # type:ignore
     connection_timeout: bpy.props.IntProperty(
         name='connection timeout',
         description='connection timeout before disconnection',
@@ -518,6 +525,9 @@ class SessionPrefs(bpy.types.AddonPreferences):
                 emboss=False)
             if self.conf_session_cache_expanded:
                 box.row().prop(self, "cache_directory", text="Cache directory")
+                box.row().prop(
+                    self, "auto_cleanup_annotations",
+                    text="Auto clean annotations on load / host")
                 box.row().operator(
                     "wm.session_cleanup_annotations",
                     text="Remove empty/duplicate annotations")

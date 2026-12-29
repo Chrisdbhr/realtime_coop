@@ -52,6 +52,9 @@ def main():
         return 0
 
     BA = __import__(f"{package}.bl_types.bl_annotation", fromlist=["BlAnnotation"])
+    HANDLERS = __import__(f"{package}.handlers",
+                          fromlist=["auto_cleanup_annotations",
+                                    "load_post_handler"])
 
     checks = {}
 
@@ -72,6 +75,17 @@ def main():
     BA.BlAnnotation.load(dumped, target)
     checks["reload does not duplicate"] = len(target.layers) == 2
 
+    # A second load must merge, not replace: strokes the local peer added
+    # since the last commit have to survive an incoming dump.
+    local_extra = target.layers[0].frames[0].strokes.new()
+    local_extra.points.add(2)
+    local_extra.points.foreach_set('co', np.array([7, 7, 7, 8, 8, 8], dtype=np.float32))
+    before_merge = len(target.layers[0].frames[0].strokes)
+    BA.BlAnnotation.load(dumped, target)
+    checks["load keeps local strokes"] = (
+        len(target.layers[0].frames[0].strokes) == before_merge)
+    target.layers[0].frames[0].strokes.remove(local_extra)
+
     signature = BA.annotation_signature(src)
     checks["signature is stable"] = BA.annotation_signature(src) == signature
 
@@ -80,6 +94,19 @@ def main():
     checks["signature sees a new stroke"] = BA.annotation_signature(src) != signature
     src.layers[0].frames[0].strokes.remove(extra)
     checks["signature returns to baseline"] = BA.annotation_signature(src) == signature
+
+    # Moving a point keeps the point count but changes what is drawn; the old
+    # size-only signature missed this and the edit was never pushed.
+    point = src.layers[0].frames[0].strokes[0].points[0]
+    original = tuple(point.co)
+    point.co = (original[0] + 5.0, original[1], original[2])
+    checks["signature sees moved point"] = BA.annotation_signature(src) != signature
+    point.co = original
+    checks["signature restored after move"] = BA.annotation_signature(src) == signature
+
+    src.layers[0].thickness = max(1, min(10, int(src.layers[0].thickness) + 1))
+    checks["signature sees layer property"] = BA.annotation_signature(src) != signature
+    src.layers[0].thickness = max(1, int(src.layers[0].thickness) - 1)
 
     if hasattr(src, "uuid"):
         src.uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -147,6 +174,37 @@ def main():
     checks["bound dump roundtrips"] = BA.BlAnnotation.dump(receiver)["layers"] == bound_dump["layers"]
     scene.annotation = None
 
+    # --- cleanup: empty, duplicate, binding --------------------------------
+    # Drop the probes that carry the same content as src before testing the
+    # dedupe, otherwise src itself is the copy that gets removed.
+    for probe in (target, receiver, peer):
+        if probe.name in bpy.data.annotations:
+            bpy.data.annotations.remove(probe)
+
+    scene.annotation = None
+    bound_empty = bpy.data.annotations.new("BoundEmpty")
+    scene.annotation = bound_empty
+    loose_empty = bpy.data.annotations.new("LooseEmpty")
+    stats = BA.cleanup_annotations()
+    checks["cleanup keeps bound empty"] = bpy.data.annotations.get("BoundEmpty") is bound_empty
+    checks["cleanup removes loose empty"] = bpy.data.annotations.get("LooseEmpty") is None
+    checks["cleanup reports empty"] = stats["empty"] >= 1
+    scene.annotation = None
+    bpy.data.annotations.remove(bound_empty)
+
+    # the copy that a scene points at survives, even when its name sorts last
+    scene.annotation = src
+    duplicate_probe = bpy.data.annotations.new("ZzzDupProbe")
+    probe_payload = BA.BlAnnotation.dump(src)
+    probe_payload['scenes'] = []
+    BA.BlAnnotation.load(probe_payload, duplicate_probe)
+    BA.cleanup_annotations()
+    checks["cleanup keeps bound survivor"] = scene.annotation is src
+    checks["cleanup keeps content"] = (
+        scene.annotation is not None
+        and BA.BlAnnotation.dump(scene.annotation)["layers"] == dumped["layers"])
+    scene.annotation = None
+
     # --- cleanup operator ---------------------------------------------------
     try:
         empty = bpy.data.annotations.new("EmptyNotes")
@@ -160,6 +218,25 @@ def main():
     except Exception as e:
         checks["cleanup removes junk"] = False
         print(f"[fail] cleanup probe raised {type(e).__name__}: {e}")
+
+    # --- auto cleanup hook and load handler --------------------------------
+    checks["load_post handler registered"] = (
+        HANDLERS.load_post_handler in bpy.app.handlers.load_post)
+    prefs = bpy.context.preferences.addons[package].preferences
+    prefs.auto_cleanup_annotations = True
+    auto_empty = bpy.data.annotations.new("AutoEmpty")
+    stats = HANDLERS.auto_cleanup_annotations("test")
+    checks["auto cleanup runs"] = stats is not None
+    checks["auto cleanup removes empty"] = (
+        bpy.data.annotations.get("AutoEmpty") is None)
+    prefs.auto_cleanup_annotations = False
+    kept = bpy.data.annotations.new("AutoKept")
+    stats = HANDLERS.auto_cleanup_annotations("test")
+    checks["auto cleanup respects toggle"] = (
+        stats is None and bpy.data.annotations.get("AutoKept") is not None)
+    if bpy.data.annotations.get("AutoKept") is not None:
+        bpy.data.annotations.remove(kept)
+    prefs.auto_cleanup_annotations = True
 
     failed = [name for name, ok in checks.items() if not ok]
     for name, ok in checks.items():

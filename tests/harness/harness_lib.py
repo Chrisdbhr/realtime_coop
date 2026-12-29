@@ -18,7 +18,8 @@ PACKAGE = "bl_ext.user_default.realtime_coop"
 
 
 def configure(username, port, cache_dir):
-    logging.getLogger().setLevel(logging.DEBUG)
+    level = 5 if os.environ.get("REALTIME_COOP_LOG_LEVEL") == "TRACE" else logging.DEBUG
+    logging.getLogger().setLevel(level)
     prefs = bpy.context.preferences.addons[PACKAGE].preferences
     prefs.username = username
     prefs.host_port = port
@@ -103,7 +104,8 @@ def annotation_state():
                         "points": len(stroke.points),
                         "digest": hashlib.sha256(co.tobytes()).hexdigest()[:12],
                     })
-                frames.append({"frame": frame.frame_number, "strokes": strokes})
+                frames.append({"frame": frame.frame_number, "strokes": sorted(
+                    strokes, key=lambda stroke: stroke["digest"])})
             layers.append({"info": layer.info, "frames": frames})
         out.append({"name": annotation.name, "layers": layers})
     return sorted(out, key=lambda a: a["name"])
@@ -192,3 +194,261 @@ def session_state():
         "nodes": len(repo.graph.store) if repo and getattr(repo, "graph", None) else 0,
         "username": repo.username if repo else None,
     }
+
+
+# --- stress scenario helpers ------------------------------------------------
+
+USER_NAMES = {"chris", "coala"}
+
+
+def marker(run_dir, name):
+    """Create a barrier file the other process waits for."""
+    path = os.path.join(run_dir, name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(str(time.time()))
+    return path
+
+
+def wait_marker(run_dir, name, timeout=120):
+    path = os.path.join(run_dir, name)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if os.path.exists(path):
+            logging.debug(f"Marker {name} seen")
+            return True
+        time.sleep(0.5)
+    raise TimeoutError(f"Timed out waiting for marker {name}")
+
+
+def write_json(path, payload):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=1, sort_keys=True)
+    return path
+
+
+def _rounded(values, digits=4):
+    return [round(float(v), digits) for v in values]
+
+
+def _mesh_digest(mesh):
+    if mesh is None or not len(mesh.vertices):
+        return None
+    co = np.zeros(len(mesh.vertices) * 3, dtype=np.float32)
+    mesh.vertices.foreach_get('co', co)
+    return hashlib.sha256(co.tobytes()).hexdigest()[:16]
+
+
+def _material_state(material):
+    state = {
+        "use_nodes": material.use_nodes,
+        "nodes": [],
+    }
+    if material.use_nodes and material.node_tree:
+        state["nodes"] = sorted(
+            (node.bl_idname, node.name) for node in material.node_tree.nodes)
+        bsdf = material.node_tree.nodes.get("Principled BSDF")
+        if bsdf:
+            state["base_color"] = _rounded(bsdf.inputs["Base Color"].default_value)
+            state["metallic"] = round(float(bsdf.inputs["Metallic"].default_value), 4)
+            state["roughness"] = round(float(bsdf.inputs["Roughness"].default_value), 4)
+    return state
+
+
+def world_snapshot():
+    """Generic, comparable snapshot of the datablocks the scenario touches."""
+    objects = {}
+    for obj in bpy.data.objects:
+        if obj.name in USER_NAMES or obj.name.startswith("_"):
+            continue
+        data = {
+            "type": obj.type,
+            "data": obj.data.name if obj.data else None,
+            "location": _rounded(obj.location),
+            "rotation": _rounded(obj.rotation_euler),
+            "scale": _rounded(obj.scale),
+            "parent": obj.parent.name if obj.parent else None,
+            "materials": [slot.material.name if slot.material else None
+                          for slot in obj.material_slots],
+            "modifiers": sorted(
+                (mod.type, mod.name, bool(mod.show_viewport))
+                for mod in obj.modifiers),
+            "hide_render": bool(obj.hide_render),
+        }
+        if obj.type == 'MESH':
+            data["vertices"] = len(obj.data.vertices)
+            data["polygons"] = len(obj.data.polygons)
+            data["vertex_digest"] = _mesh_digest(obj.data)
+        elif obj.type == 'LIGHT':
+            data["light"] = {
+                "type": obj.data.type,
+                "energy": round(float(obj.data.energy), 4),
+                "color": _rounded(obj.data.color),
+            }
+        elif obj.type == 'CAMERA':
+            data["camera"] = {
+                "type": obj.data.type,
+                "lens": round(float(obj.data.lens), 4),
+            }
+        objects[obj.name] = data
+
+    materials = {}
+    for material in bpy.data.materials:
+        if material.name in USER_NAMES:
+            continue
+        materials[material.name] = _material_state(material)
+
+    worlds = {}
+    for world in bpy.data.worlds:
+        state = {"use_nodes": world.use_nodes}
+        if world.use_nodes and world.node_tree:
+            bg = world.node_tree.nodes.get("Background")
+            if bg:
+                state["color"] = _rounded(bg.inputs[0].default_value)
+                state["strength"] = round(float(bg.inputs[1].default_value), 4)
+        worlds[world.name] = state
+
+    scenes = {}
+    for scene in bpy.data.scenes:
+        scenes[scene.name] = {
+            "annotation": scene.annotation.name if (
+                hasattr(scene, "annotation") and scene.annotation) else None,
+            "world": scene.world.name if scene.world else None,
+            "frames": [scene.frame_start, scene.frame_end],
+        }
+
+    return {
+        "objects": objects,
+        "materials": materials,
+        "worlds": worlds,
+        "scenes": scenes,
+        "collections": sorted(c.name for c in bpy.data.collections
+                              if c.name not in USER_NAMES),
+        "annotations": annotation_state(),
+        "annotation_count": len(bpy.data.annotations),
+        "annotation_names": sorted(
+            (a.name, int(a.users)) for a in bpy.data.annotations),
+        "datablock_counts": {
+            "objects": len(bpy.data.objects),
+            "meshes": len(bpy.data.meshes),
+            "materials": len(bpy.data.materials),
+            "annotations": len(bpy.data.annotations),
+            "collections": len(bpy.data.collections),
+        },
+    }
+
+
+def ensure_node(repo, datablock):
+    from replication import porcelain
+
+    node = repo.get_node_by_datablock(datablock)
+    if node is not None:
+        return node
+
+    if isinstance(datablock, bpy.types.Annotation):
+        from bl_ext.user_default.realtime_coop.bl_types.bl_annotation import (
+            ensure_annotation_node)
+        return ensure_annotation_node(repo, datablock)
+
+    uuid = porcelain.add(repo, datablock)
+    return repo.graph.get(uuid)
+
+
+def lock_datablock(datablock, affect_dependencies=True):
+    """Take the rights on a datablock, as selecting it in the viewport does."""
+    from replication.interface import session
+    from replication import porcelain
+
+    if session is None or session.repository is None:
+        return None
+    repo = session.repository
+    node = ensure_node(repo, datablock)
+    if node is None:
+        return None
+    porcelain.lock(repo, [node.uuid], ignore_warnings=True,
+                   affect_dependencies=affect_dependencies)
+    return repo.graph.get(node.uuid).owner
+
+
+def lock_object_tree(obj):
+    """Lock object, mesh and its materials, the way an edit session needs."""
+    owners = {"object": lock_datablock(obj)}
+    if obj.data is not None:
+        owners["data"] = lock_datablock(obj.data)
+    for slot in obj.material_slots:
+        if slot.material:
+            owners[f"material:{slot.material.name}"] = lock_datablock(slot.material)
+    return owners
+
+
+def make_mesh_object(name, primitive="cube", size=1.0, location=(0, 0, 0)):
+    """Create an independent mesh object (no linked mesh from a duplicate)."""
+    import bmesh
+
+    mesh = bpy.data.meshes.new(f"{name}Mesh")
+    bm = bmesh.new()
+    if primitive == "sphere":
+        bmesh.ops.create_uvsphere(bm, u_segments=12, v_segments=8, radius=size)
+    elif primitive == "cone":
+        bmesh.ops.create_cone(bm, cap_ends=True, segments=12,
+                              radius1=size, radius2=0.0, depth=size * 2)
+    elif primitive == "cylinder":
+        bmesh.ops.create_cone(bm, cap_ends=True, segments=12,
+                              radius1=size, radius2=size, depth=size * 2)
+    else:
+        bmesh.ops.create_cube(bm, size=size)
+    bm.to_mesh(mesh)
+    bm.free()
+
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = location
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def add_strokes(annotation, origins, points=4):
+    layer = annotation.layers[0] if len(annotation.layers) else annotation.layers.new("Layer1")
+    frames = layer.frames
+    frame = frames[0] if len(frames) else frames.new(1)
+    for origin in origins:
+        stroke = frame.strokes.new()
+        stroke.points.add(points)
+        values = []
+        for index in range(points):
+            values.extend([origin + index, index * 0.5, index * 0.25])
+        stroke.points.foreach_set('co', np.array(values, dtype=np.float32))
+    return frame
+
+
+def annotation_photo(annotation, width=512, height=512):
+    """Rasterize every stroke (X/Y projection) into a uint8 grayscale array."""
+    raster = np.zeros((height, width), dtype=np.uint8)
+    all_points = []
+    for layer in annotation.layers:
+        for frame in layer.frames:
+            for stroke in frame.strokes:
+                if not len(stroke.points):
+                    continue
+                co = np.zeros(len(stroke.points) * 3, dtype=np.float32)
+                stroke.points.foreach_get('co', co)
+                all_points.append(co.reshape(-1, 3))
+
+    if not all_points:
+        return raster
+
+    points = np.concatenate(all_points, axis=0)
+    minimum = points[:, :2].min(axis=0)
+    maximum = points[:, :2].max(axis=0)
+    span = np.maximum(maximum - minimum, 1e-6)
+
+    for co in all_points:
+        xy = (co[:, :2] - minimum) / span
+        px = np.clip((xy[:, 0] * (width - 1)).astype(np.int32), 0, width - 1)
+        py = np.clip(((1.0 - xy[:, 1]) * (height - 1)).astype(np.int32), 0, height - 1)
+        for index in range(len(px) - 1):
+            steps = max(abs(px[index + 1] - px[index]),
+                        abs(py[index + 1] - py[index]), 1)
+            xs = np.linspace(px[index], px[index + 1], steps + 1).astype(np.int32)
+            ys = np.linspace(py[index], py[index + 1], steps + 1).astype(np.int32)
+            raster[ys, xs] = 255
+
+    return raster

@@ -95,8 +95,12 @@ class BlCollection(ReplicatedDatablock):
 
     @staticmethod
     def construct(data: dict) -> object:
-        instance = bpy.data.collections.new(data["name"])
-        return instance
+        name = data["name"]
+        existing = bpy.data.collections.get(name)
+        if existing is not None:
+            logging.debug(f"Construct collection {name}: reusing local collection")
+            return existing
+        return bpy.data.collections.new(name)
 
     @staticmethod
     def load(data: dict, datablock: object):
@@ -134,7 +138,10 @@ class BlCollection(ReplicatedDatablock):
     @staticmethod
     def resolve(data: dict) -> object:
         uuid = data.get('uuid')
-        return resolve_datablock_from_uuid(uuid, bpy.data.collections)
+        found = resolve_datablock_from_uuid(uuid, bpy.data.collections)
+        if found is None:
+            found = bpy.data.collections.get(data.get('name'))
+        return found
 
     @staticmethod
     def resolve_deps(datablock: object) -> list[object]:

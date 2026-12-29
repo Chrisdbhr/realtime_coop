@@ -488,7 +488,12 @@ class BlMaterial(ReplicatedDatablock):
 
     @staticmethod
     def construct(data: dict) -> object:
-        return bpy.data.materials.new(data["name"])
+        name = data["name"]
+        existing = bpy.data.materials.get(name)
+        if existing is not None:
+            logging.debug(f"Construct material {name}: reusing local material")
+            return existing
+        return bpy.data.materials.new(name)
 
     @staticmethod
     def load(data: dict, datablock: object):
@@ -638,7 +643,10 @@ class BlMaterial(ReplicatedDatablock):
     @staticmethod
     def resolve(data: dict) -> object:
         uuid = data.get('uuid')
-        return resolve_datablock_from_uuid(uuid, bpy.data.materials)
+        found = resolve_datablock_from_uuid(uuid, bpy.data.materials)
+        if found is None:
+            found = bpy.data.materials.get(data.get('name'))
+        return found
 
     @staticmethod
     def resolve_deps(datablock: object) -> list[object]:

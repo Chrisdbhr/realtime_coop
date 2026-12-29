@@ -67,6 +67,12 @@ CLEARED_DATABLOCKS = [
     "worlds",
 ]
 
+# Viewport annotations became a stand-alone datablock in 5.0. Joining a host
+# wipes the local scene first; annotations from the previous file would
+# otherwise survive with no scene pointing at them and pile up on every join.
+if hasattr(bpy.types, "Annotation"):
+    CLEARED_DATABLOCKS.append("annotations")
+
 
 def find_from_attr(attr_name, attr_value, list):
     for item in list:

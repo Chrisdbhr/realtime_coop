@@ -1,5 +1,81 @@
 # Changelog
 
+## 0.9.4
+
+Reliability pass driven by a two-instance stress run on a real `w-desert.blend`
+(25 objects, textures, 25 s of edits, a peer rejoin, then a long steady state).
+
+### Annotation sync
+
+- **Notes stopped being pushed after the first commit.** The maintenance timer
+  pruned the annotation caches every tick using a name-derived uuid, but a node
+  registered through the scene kept the uuid it was given at registration, so
+  the prune deleted the "already committed" marker continuously. The timer now
+  looks the node up in the repository and prunes at most every 30 s.
+- **Concurrent drawing lost strokes.** `BlAnnotation.load` rebuilt every layer
+  from the incoming dump, discarding strokes the local peer had drawn since the
+  last commit. Notes are now merged by stroke content; drawing on both sides
+  unions instead of overwriting. Erasing a stroke is not propagated yet.
+- **Edits that only moved points were never sent.** The change signature only
+  counted points. It now hashes the coordinate buffers and the layer display
+  properties.
+- **A rejoin showed the notes as they were when the session was hosted.** The
+  server keeps the initial snapshot; later commits are broadcast but do not
+  update it. Annotations are now roots of the session index, and when a peer
+  appears the host force-pushes the full annotation for 30 s (every 5 s). A
+  full push also refreshes the server copy for the next rejoin.
+
+### Duplicate objects and vanishing nodes
+
+- **`purge_orphan_nodes` removed live nodes on every scene/collection update.**
+  Collections are momentarily incomplete while objects are linked, and
+  annotations have no dependencies at all, so nodes were deleted and the same
+  datablock was registered again under a new uuid. The result was
+  `Cube.001`, `Cube.002`, ... on both sides and notes disappearing mid-session.
+  A live session no longer purges; undo/redo still sanitizes.
+- `construct`/`resolve` fall back to the datablock name for objects, meshes,
+  materials and collections, so a node that arrives twice cannot split the
+  scene into suffixed copies.
+
+### Loading and joining a real file
+
+- **A missing texture aborted host sync.** `BlImage.resolve_deps` added the
+  path even when the file did not exist, and `BlFile.dump` raised inside the
+  listen timer. Missing files now skip the byte transfer with a warning, and
+  `repair_image_paths` rebinds `//name` next to the blend or in the cache.
+- **Joining with no admin password left the previous annotations behind.**
+  `clean_scene` now clears `bpy.data.annotations` too.
+- **Selecting a non-empty cache folder crashed Blender with a stack overflow**
+  (the update callback reassigned its own property recursively). Any existing
+  folder is accepted now.
+
+### Logging and long sessions
+
+- Timers survive up to three consecutive failures instead of disconnecting on
+  the first one.
+- `SessionMaintenanceTimer` logs node states, annotation/apply counts and
+  reports nodes stuck in `FETCHED` for more than 30 s.
+- `REALTIME_COOP_LOG_LEVEL=TRACE` enables per-tick logs below DEBUG. The server
+  subprocess receives a standard level name; TRACE used to crash it with
+  `KeyError: 'TRACE'`.
+- Image commits compare the cheap translation instead of always reporting a
+  change, so an idle session no longer re-pushes every texture on every
+  depsgraph tick.
+- The host operator now marks the session as hosted (`session.is_host`), which
+  the join/rejoin refresh relies on.
+
+### Tests
+
+- `tests/harness/wdesert_host.py` / `wdesert_client.py`: two instances, real
+  `w-desert.blend`, creation of 10+ objects and materials, edits of existing
+  geometry, bidirectional annotation drawing, a peer rejoin and a 25 s steady
+  state. Snapshot comparison, scene render and annotation raster comparison are
+  part of the harness (`compare_snapshots.py`, `photo_render.py`,
+  `compare_images.py`).
+- `tests/test_annotation_roundtrip.py`: 31 checks, including coordinate
+  signatures, merge-on-load, cleanup of empty/duplicate annotations, scene
+  binding and name-derived identity.
+
 ## 0.9.3
 
 Annotations existed but were never displayed, on either side.

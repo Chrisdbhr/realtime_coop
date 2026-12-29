@@ -21,7 +21,6 @@
 
 
 import gzip
-import json
 import logging
 import os
 import traceback
@@ -44,7 +43,8 @@ from replication.interface import session
 from replication.repository import Repository
 
 from . import bl_types, timers, utils
-from .handlers import on_scene_update
+from .handlers import (auto_cleanup_annotations, on_scene_update,
+                       repair_external_assets)
 from .presence import (SessionStatusWidget, bbox_from_obj,
                        refresh_sidebar_view, presence_viewer, view3d_find)
 from .timers import timers_registry
@@ -296,6 +296,7 @@ def setup_timer():
     # that; the timer handles both and no-ops when unsupported.
     if hasattr(bpy.types, 'Annotation'):
         deleyables.append(timers.AnnotationUpdates())
+    deleyables.append(timers.SessionMaintenanceTimer())
 
 
 def get_active_server_preset(context):
@@ -372,6 +373,7 @@ class SessionJoinOperator(bpy.types.Operator):
 
         # Background client updates service
         setup_timer()
+        context.window_manager.session.is_host = False
 
         return {"FINISHED"}
 
@@ -418,6 +420,9 @@ class SessionHostOperator(bpy.types.Operator):
         # Host a session
         if settings.init_method == 'EMPTY':
             utils.clean_scene()
+        else:
+            repair_external_assets("session host")
+            auto_cleanup_annotations("session host")
 
         try:
             # Init repository
@@ -447,7 +452,7 @@ class SessionHostOperator(bpy.types.Operator):
                 admin_password=admin_pass,
                 cache_directory=settings.cache_directory,
                 server_log_level=logging.getLevelName(
-                    logging.getLogger().level),
+                    max(logging.DEBUG, logging.getLogger().level)),
                 subprocess_python_args=bpy.app.python_args,
             )
         except Exception as e:
@@ -462,6 +467,7 @@ class SessionHostOperator(bpy.types.Operator):
 
         # Background client updates service
         setup_timer()
+        context.window_manager.session.is_host = True
 
         return {"FINISHED"}
 
@@ -498,6 +504,9 @@ class SessionInitOperator(bpy.types.Operator):
     def execute(self, context):
         if self.init_method == 'EMPTY':
             utils.clean_scene()
+        else:
+            repair_external_assets("session init")
+            auto_cleanup_annotations("session init")
 
         for scene in bpy.data.scenes:
             porcelain.add(session.repository, scene)
@@ -1312,52 +1321,17 @@ class CleanupAnnotationsOperator(bpy.types.Operator):
         return not (session and session.state == STATE_ACTIVE)
 
     def execute(self, context):
-        from .bl_types.bl_annotation import BlAnnotation
+        from .bl_types.bl_annotation import cleanup_annotations
 
-        seen = {}
-        removed_empty = 0
-        removed_duplicate = 0
-
-        for annotation in list(bpy.data.annotations):
-            strokes = sum(
-                len(frame.strokes)
-                for layer in annotation.layers
-                for frame in layer.frames
-            )
-            if strokes == 0:
-                bpy.data.annotations.remove(annotation)
-                removed_empty += 1
-                continue
-
-            signature = json.dumps(
-                BlAnnotation.dump(annotation), sort_keys=True, default=repr)
-            if signature in seen:
-                bpy.data.annotations.remove(annotation)
-                removed_duplicate += 1
-            else:
-                seen[signature] = annotation.name
-
+        stats = cleanup_annotations()
         self.report(
             {'INFO'},
-            f"Removed {removed_empty} empty and {removed_duplicate} duplicate annotations")
+            f"Removed {stats['empty']} empty and {stats['duplicate']} "
+            f"duplicate annotations, rebound {stats['rebound']} scene "
+            f"pointer(s), bound {stats['bound']} scene(s)")
 
-        # An annotation that no scene points at is invisible and is discarded on
-        # save, so put the surviving ones back on screen.
-        remaining = sorted(
-            bpy.data.annotations,
-            key=lambda a: -sum(len(f.strokes) for l in a.layers for f in l.frames))
-        rebound = 0
-        for scene in bpy.data.scenes:
-            if not hasattr(scene, 'annotation'):
-                continue
-            if scene.annotation is None and remaining:
-                scene.annotation = remaining[0]
-                rebound += 1
-
-        if rebound:
-            self.report(
-                {'INFO'},
-                f"{rebound} scene(s) bound to {remaining[0].name}")
+        logging.info(
+            f"Manual cleanup: {stats}")
         return {'FINISHED'}
 
 

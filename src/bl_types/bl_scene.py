@@ -600,6 +600,10 @@ class BlScene(ReplicatedDatablock):
 
         # annotations
         # TODO: support proper annotation for blender 5.0
+        # Since 5.0 annotations are roots of their own (BlAnnotation.is_root),
+        # so they are already part of the session index. Do not add them as a
+        # scene dependency here: porcelain.add would register them with a
+        # random uuid before ensure_annotation_node can derive it from the name.
         if bpy.app.version < (5, 0, 0) and datablock.grease_pencil:
             deps.append(datablock.grease_pencil)
 

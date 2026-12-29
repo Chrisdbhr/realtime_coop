@@ -20,6 +20,7 @@ import logging
 
 import bpy
 
+from . import logs
 from . import presence
 from . import operators
 from . import handlers
@@ -29,12 +30,15 @@ from . import preferences
 
 
 def register():
-    # Setup logging policy
+    # Setup logging policy. REALTIME_COOP_LOG_LEVEL=DEBUG|TRACE is meant for
+    # support runs and for the two-instance harness; the default stays INFO.
+    level = logs.level_from_environment(logging.INFO)
     logging.basicConfig(
         format="%(asctime)s CLIENT %(levelname)-8s %(message)s",
         datefmt="%H:%M:%S",
-        level=logging.INFO,
+        level=level,
     )
+    logging.getLogger().setLevel(level)
 
     preferences.register()
     presence.register()

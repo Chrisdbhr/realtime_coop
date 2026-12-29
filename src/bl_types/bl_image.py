@@ -21,6 +21,8 @@
 
 from pathlib import Path
 
+import logging
+
 import bpy
 
 from replication.protocol import ReplicatedDatablock
@@ -99,6 +101,50 @@ format_to_ext = {
     'AVI_RAW': 'avi',
     'FFMPEG': 'mpeg',
 }
+
+
+def repair_image_paths():
+    """Point images with a dead path at a file that exists next to the blend.
+
+    Files authored on another machine often carry an absolute path into a cache
+    that no longer exists. Before that turns into a missing texture (and a
+    missing dependency during session sync), look for the same basename next to
+    the current .blend and in the local cache.
+    """
+    repaired = []
+    for image in bpy.data.images:
+        if image.packed_file or image.source == 'GENERATED' or not image.filepath:
+            continue
+
+        current = Path(bpy.path.abspath(image.filepath))
+        if current.exists():
+            continue
+
+        name = image_basename(image.filepath)
+        if not name:
+            continue
+
+        sibling = Path(bpy.path.abspath(f"//{name}"))
+        cached = Path(get_filepath(name))
+
+        if sibling.exists():
+            image.filepath = f"//{name}"
+        elif cached.exists():
+            image.filepath = str(cached)
+        else:
+            # Keep it relative to the blend so a later transfer or a manual
+            # relink has the best chance of finding it.
+            image.filepath = f"//{name}"
+            logging.warning(
+                f"Image {image.name}: {name} not found next to the blend or "
+                f"in the cache")
+            continue
+
+        repaired.append((image.name, str(image.filepath)))
+
+    if repaired:
+        logging.info(f"Repaired {len(repaired)} image path(s): {repaired}")
+    return repaired
 
 
 class BlImage(ReplicatedDatablock):
@@ -185,7 +231,18 @@ class BlImage(ReplicatedDatablock):
                     datablock.filepath_raw = fallback
 
         if datablock.filepath:
-            deps.append(Path(bpy.path.abspath(datablock.filepath)))
+            filepath = Path(bpy.path.abspath(datablock.filepath))
+            if filepath.exists():
+                deps.append(filepath)
+            else:
+                # An image whose source vanished (old cache path, moved file)
+                # still replicates its metadata, but there is no byte payload
+                # to send. Adding the Path anyway made BlFile.dump raise
+                # FileNotFoundError inside the session listen timer, which
+                # aborted the host sync.
+                logging.warning(
+                    f"Image {datablock.name}: file not found "
+                    f"({datablock.filepath}), skipping file transfer")
 
         return deps
 
@@ -194,7 +251,11 @@ class BlImage(ReplicatedDatablock):
         if datablock.is_dirty:
             datablock.save()
 
-        return True
+        # This used to return True unconditionally, which made every depsgraph
+        # update re-commit and re-push every image in the file. Compare the
+        # (cheap) translation instead; the node data carries an extra uuid key.
+        current = BlImage.dump(datablock)
+        return any(data.get(key) != value for key, value in current.items())
 
 
 _type = bpy.types.Image

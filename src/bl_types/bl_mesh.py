@@ -72,7 +72,12 @@ class BlMesh(ReplicatedDatablock):
 
     @staticmethod
     def construct(data: dict) -> object:
-        return bpy.data.meshes.new(data.get("name"))
+        name = data.get("name")
+        existing = bpy.data.meshes.get(name)
+        if existing is not None:
+            logging.debug(f"Construct mesh {name}: reusing local mesh")
+            return existing
+        return bpy.data.meshes.new(name)
 
     @staticmethod
     def load(data: dict, datablock: object):
@@ -222,7 +227,10 @@ class BlMesh(ReplicatedDatablock):
     @staticmethod
     def resolve(data: dict) -> object:
         uuid = data.get('uuid')
-        return resolve_datablock_from_uuid(uuid, bpy.data.meshes)
+        found = resolve_datablock_from_uuid(uuid, bpy.data.meshes)
+        if found is None:
+            found = bpy.data.meshes.get(data.get('name'))
+        return found
 
     @staticmethod
     def needs_update(datablock: object, data: dict) -> bool:

@@ -43,20 +43,35 @@ What is actually missing is per-type confidence and the gaps below:
   registered all annotations under fresh uuids and each peer constructed a new
   copy per received commit (578 datablocks in one reported session).
 - [x] Cleanup operator for files already polluted:
-  `wm.session_cleanup_annotations`.
+  `wm.session_cleanup_annotations`. It also runs automatically after a file
+  loads and before hosting (`auto_cleanup_annotations`, toggle in Preferences >
+  Cache).
+- [x] Merge instead of replace on load: strokes are unioned by content digest,
+  so two peers drawing into the same annotation between commits no longer lose
+  each other's strokes.
+- [x] The push signature hashes point coordinates and layer properties, so
+  moving a point or changing thickness/color is sent. It used to only count
+  points.
+- [x] Annotations are roots of the session index and the host force-pushes them
+  when a peer joins/rejoins, refreshing both the peer and the server snapshot.
+- [x] The maintenance prune looks nodes up in the repository instead of assuming
+  a name-derived uuid; it no longer wipes the push cache every tick (which made
+  annotations stop syncing after the first commit).
+- [ ] Erasing a stroke does not propagate: the merge only adds content. Needs a
+  tombstone or an explicit delete op. Editing point positions of an existing
+  stroke creates a second stroke (different digest) instead of replacing it.
 - [ ] Add `compute_delta()` so a commit sends only the changed layer/frame.
-  Today a commit dumps every stroke of every frame.
+  Today a commit dumps every stroke of every frame, and the full push on a
+  rejoin sends everything.
 - [ ] Ownership policy: the timer locks only while a stroke is pending and
   unlocks after the push, so two peers editing the same annotation alternate.
   Decide whether a stolen lock should warn the user.
-- [ ] Annotations are not scene-bound since 5.0 and are added to the repository
-  directly (`operators.py`, host and `wm.session_init`). Confirm behaviour when
-  a peer joins a session whose annotations were created later.
 - [x] Bind to the scene: Blender 5.x draws `Scene.annotation`, and an
   annotation that no scene points at has `users == 0`, is invisible and is
-  discarded on save. `dump` travels with the bound scene names, `load` rebinds
-  them, `BlScene` carries the pointer, and the cleanup operator rebinds a scene
-  whose pointer is empty.
+  discarded on save. `dump` travels with the bound scene names, `load` binds
+  only when the scene pointer is empty (never steals another annotation),
+  `BlScene` carries the pointer, and the cleanup operator rebinds an empty
+  scene.
 - [ ] A rename changes the derived uuid. The node is kept through
   `get_node_by_datablock`, but the two peers only agree while the name matches:
   renaming an annotation during a session is untested.
@@ -64,13 +79,20 @@ What is actually missing is per-type confidence and the gaps below:
 ## 2b. Edits made while a datablock is not owned are dropped
 
 Measured with two headless instances: the depsgraph handler only commits when
-`node.owner == username` or `bl_check_common`. An edit made between selecting
-the object and the server acknowledging the lock is lost without a warning.
-Materials were the visible case and now set `bl_check_common = True`; the same
-question applies to meshes, curves and node groups.
+`node.owner` is the local user, `COMMON`, or the type sets `bl_check_common`.
+An edit made between selecting the object and the server acknowledging the lock
+is now committed once the lock lands (the handler accepts `COMMON`, the state a
+datablock has before anyone owns it). An edit made while **another peer** owns
+the datablock is still dropped without a warning.
 
-- [ ] Decide per type whether last-write-wins is acceptable, or make the handler
-  keep an "edited while not owned" queue and commit after the lock lands.
+- [ ] Queue "edited while owned by the other peer" and commit after the lock
+  lands, or show a warning. Materials already use last-write-wins
+  (`bl_check_common = True`); decide per type for meshes, curves and node
+  groups.
+- [x] Removed the automatic `purge_orphan_nodes` on scene/collection updates:
+  it deleted live nodes (annotations have no dependencies; collections are
+  incomplete mid-link), which produced duplicate objects and vanishing notes.
+  Undo/redo still sanitizes.
 
 ## 3. Cache directory migration
 
