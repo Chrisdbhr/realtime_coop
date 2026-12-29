@@ -1,0 +1,44 @@
+Realtime Coop Creation
+======================
+
+This project is a fork of "Multiuser" (multi_user), a Blender extension by
+Swann Martinez <swann.martinez@protonmail.com>.
+
+Upstream: https://extensions.blender.org/add-ons/multi-user/
+Upstream documentation: https://slumber.gitlab.io/multi-user/index.html
+
+Copyright (C) Swann Martinez and contributors.
+Modifications Copyright (C) Realtime Coop Creation contributors.
+
+License
+-------
+
+Both the original work and this fork are distributed under the GNU General
+Public License, version 3 or later (GPL-3.0-or-later). See LICENSE.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+This fork is not endorsed by, sponsored by, or affiliated with the original
+author, the Blender Foundation, or the Blender extension platform.
+
+Files modified in this fork
+---------------------------
+
+Modified files keep their original GPL headers; files with substantive changes
+carry an additional "MODIFIED BY Realtime Coop Creation" note at the top.
+
+  src/bl_types/bl_annotation.py   new file: annotation replication
+  src/bl_types/__init__.py        register bl_annotation
+  src/bl_types/bl_image.py        portable image path resolution
+  src/bl_types/bl_file.py         create cache dirs, //relative basenames
+  src/bl_types/bl_object.py       UV_PROJECT uuid refs, f-string fix
+  src/bl_types/bl_gpencil.py      removed duplicated compute_delta
+  src/bl_types/bl_material.py     raw-string regex
+  src/timers.py                   annotation timer for Blender 5.x
+  src/operators.py                register timer, seed annotations
+  src/preferences.py              raw-string regexes
+  src/blender_manifest.toml       id/name/version for this fork
+
+Summary of changes: see README.md and CHANGELOG.md.

@@ -1,0 +1,32 @@
+schema_version = "1.0.0"
+# Fork of multi_user by Swann Martinez (GPL-3.0-or-later).
+# See NOTICE for the list of changes made by this fork.
+id = "realtime_coop"
+version = "0.9.0"
+name = "Realtime Coop Creation"
+blender_version_min = "4.5.0"
+tagline = "Real-time collaboration in Blender with annotation sync"
+maintainer = "Realtime Coop Creation contributors"
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+type = "add-on"
+platforms = ["windows-x64", "macos-x64", "macos-arm64", "linux-x64"]
+website = "https://github.com/Chrisdbhr/realtime_coop"
+wheels = [
+   "./wheels/orderly_set-5.2.3-py3-none-any.whl",
+   "./wheels/deepdiff-8.1.1-py3-none-any.whl",
+   "./wheels/replication-0.10.3-py3-none-any.whl",
+]
+
+[permissions]
+network = "Need to sync scene data to server"
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  ".*",
+  "*.zip",
+  "cache/",
+  "venv/"
+]

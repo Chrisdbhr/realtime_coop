@@ -1,0 +1,99 @@
+# Realtime Coop Creation
+
+Real-time collaboration inside Blender. Fork of
+[multi_user](https://extensions.blender.org/add-ons/multi-user/) by Swann
+Martinez, extended with viewport annotation (notes) synchronisation.
+
+Licensed under GPL-3.0-or-later, same as upstream. See `NOTICE` for the list of
+changes and `CHANGELOG.md` for the release history.
+
+## Why a fork
+
+Upstream targets Blender 4.x annotation handling (`Scene.grease_pencil`), which
+Blender 5.0 removed. On 5.x annotations are stand-alone datablocks
+(`bpy.types.Annotation`, `bpy.data.annotations`) and upstream skips them
+entirely — `bl_types/bl_scene.py` carries the TODO "support proper annotation
+for blender 5.0". This fork adds that support and fixes texture path handling
+across machines.
+
+## What this fork changes
+
+- **Annotations replicate on Blender 5.x.** New `bl_types/bl_annotation.py`
+  plus a rewritten `AnnotationUpdates` timer. A commit is sent once the stroke
+  stops growing, not on every tick.
+- **Textures resolve across machines.** Image paths look for the local cache
+  first, and a relative `//path` that only resolves on the author's machine no
+  longer wins over the shared cache.
+- **Cache directories are created before writing**, so a received file no
+  longer fails silently with `FileNotFoundError`.
+- **`//relative` file names** are handled correctly; `Path("//a.png").name`
+  returns an empty string on Windows.
+- Fixes: duplicated `compute_delta` in `bl_gpencil.py`, `UV_PROJECT`
+  projectors referencing objects by name, invalid escape sequences in regexes,
+  and a `logging.error` call missing its f-string prefix.
+
+Details and open work: `docs/TODO.md`.
+
+## Install
+
+Blender 4.5 or newer.
+
+1. `Edit > Preferences > Get Extensions`, open the dropdown arrow, then
+   **Install from Disk…**
+2. Pick the built `realtime_coop-<version>.zip`
+3. Enable **Realtime Coop Creation** and restart Blender
+
+Both peers must run the same version. If the official *Multiuser* extension is
+also enabled, disable it: two copies register the same operator ids and break
+the session.
+
+### Build
+
+```powershell
+blender --command extension build --source-dir src --output-dir build
+blender --command extension validate src
+```
+
+### Test
+
+The suite runs inside Blender against an installed copy, so install the built
+zip first:
+
+```powershell
+blender --background --python-exit-code 1 --python tests/test_annotation_roundtrip.py
+```
+
+It skips with exit code 0 when the extension is not enabled in the profile.
+
+## Host the repository for peers
+
+The extension is served as static files, so GitHub Pages is enough; GitLab
+works the same way.
+
+```powershell
+# dist/ must contain the built zip
+blender --command extension server-generate --repo-dir dist
+```
+
+Commit `dist/` to the pages branch. A peer then adds it once:
+`Get Extensions > dropdown > Add Repository` with the URL of `index.json`.
+
+## Python: is it the right language?
+
+Yes, and this is not a preference — Blender add-ons are Python because `bpy`
+is a Python API. The alternatives are worse for this job:
+
+- **C/C++ native module**: Blender's C addon API is gone in 4.2+; what remains
+  is writing a Python extension that wraps C (pybind/nanobind). It buys nothing
+  here: profiling points to the network and to `bpy` calls, not to Python
+  interpreting. Bulk data already bypasses Python loops through numpy
+  (`foreach_get`/`foreach_set`, see `bl_annotation.py` and `bl_mesh.py`).
+- **Geometry Nodes / drivers**: cannot do cross-process transport.
+
+So Python stays. If a specific path ever measures slow, move that buffer to
+numpy or a compiled helper — do not rewrite the add-on.
+
+## Requirements
+
+Wheels are vendored under `wheels/` and declared in `blender_manifest.toml`:
+`replication`, `deepdiff`, `orderly_set`.
