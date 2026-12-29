@@ -52,6 +52,11 @@ What is actually missing is per-type confidence and the gaps below:
 - [ ] Annotations are not scene-bound since 5.0 and are added to the repository
   directly (`operators.py`, host and `wm.session_init`). Confirm behaviour when
   a peer joins a session whose annotations were created later.
+- [x] Bind to the scene: Blender 5.x draws `Scene.annotation`, and an
+  annotation that no scene points at has `users == 0`, is invisible and is
+  discarded on save. `dump` travels with the bound scene names, `load` rebinds
+  them, `BlScene` carries the pointer, and the cleanup operator rebinds a scene
+  whose pointer is empty.
 - [ ] A rename changes the derived uuid. The node is kept through
   `get_node_by_datablock`, but the two peers only agree while the name matches:
   renaming an annotation during a session is untested.
