@@ -164,18 +164,29 @@ print("[client] saved client-final")
 bpy.ops.wm.session_quit()
 H.pump(OPS, 3, label="quit")
 print("[client] quit, annotations now:", len(bpy.data.annotations))
-# Give the server time to drop the closed data channel; reconnecting too soon
-# is answered with "client already logged in".
-time.sleep(10)
+# Reconnecting too soon is answered with "client already logged in", which the
+# join schedules a retry for. RC_REJOIN_DELAY=0 forces that path.
+time.sleep(float(os.environ.get("RC_REJOIN_DELAY", "10")))
 
-for attempt in range(1, 3):
-    print(f"[client] rejoin attempt {attempt}")
-    bpy.ops.wm.session_join()
-    H.pump(OPS, 14, label=f"rejoin-{attempt}")
-    print("[client] rejoined:", H.session_state())
+print("[client] rejoin attempt 1")
+bpy.ops.wm.session_join()
+H.pump(OPS, 14, label="rejoin-1")
+print("[client] rejoined:", H.session_state())
+
+# Timers are not pumped by Blender in background mode, so run the retries the
+# same way the scheduler would: one shot every JOIN_RETRY_DELAY seconds.
+for retry in range(OPS.JOIN_RETRY_LIMIT):
     if session.state == 2:
         break
-    time.sleep(8)
+    if not bpy.app.timers.is_registered(OPS.retry_join):
+        print("[client] no retry scheduled")
+        break
+    print(f"[client] automatic retry {retry + 1}/{OPS.JOIN_RETRY_LIMIT}")
+    bpy.app.timers.unregister(OPS.retry_join)
+    time.sleep(OPS.JOIN_RETRY_DELAY)
+    OPS.retry_join()
+    H.pump(OPS, 14, label=f"rejoin-retry-{retry + 1}")
+    print("[client] state after retry:", H.session_state())
 print("[client] annotations after rejoin:",
       [(a.name, a.users, len(a.layers)) for a in bpy.data.annotations])
 for annotation in bpy.data.annotations:

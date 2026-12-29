@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.5
+
+- **Rejoining right after quitting failed.** The server keeps the previous
+  connection of the same user registered for a few seconds and answers the new
+  one with `FAILED: client already logged in`, so the join had to be clicked
+  again. The join operator returns before that answer arrives, so the retry
+  lives in the session `on_exit` handler: it re-runs the join every 2.5 s, up to
+  four times, and stays quiet instead of raising the "Session disconnected"
+  dialog for a retry.
+- The soak harness (`tests/harness/soak_host.py`, `soak_client.py`) holds two
+  instances together for five minutes in real time. `RC_REJOIN_DELAY` makes the
+  rejoin test reach the retry path on purpose.
+
 ## 0.9.4
 
 Reliability pass driven by a two-instance stress run on a real `w-desert.blend`

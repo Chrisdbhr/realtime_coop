@@ -60,6 +60,14 @@ else:
 deleyables = []
 stop_modal_executor = False
 
+# A rejoin right after quitting is answered with "client already logged in"
+# while the server still lists the previous connection of the same user. The
+# join operator returns before that answer arrives, so the retry happens in the
+# on_exit handler, where the reason is known.
+JOIN_RETRY_LIMIT = 4
+JOIN_RETRY_DELAY = 2.5
+join_retry_count = 0
+
 
 def draw_user(username, metadata, radius=0.01, intensity=10.0):
     view_corners = metadata.get("view_corners")
@@ -176,6 +184,9 @@ def draw_user(username, metadata, radius=0.01, intensity=10.0):
 def initialize_session():
     """Session connection init hander
     """
+    global join_retry_count
+    join_retry_count = 0
+
     runtime_settings = bpy.context.window_manager.session
 
     if not runtime_settings.is_host:
@@ -213,7 +224,7 @@ def initialize_session():
 def on_connection_end(reason="none"):
     """Session connection finished handler
     """
-    global deleyables, stop_modal_executor
+    global deleyables, stop_modal_executor, join_retry_count
 
     # Step 1: Unregister blender timers
     for d in deleyables:
@@ -236,6 +247,18 @@ def on_connection_end(reason="none"):
     for handler in logger.handlers:
         if isinstance(handler, logging.FileHandler):
             logger.removeHandler(handler)
+
+    if "already logged in" in reason and join_retry_count < JOIN_RETRY_LIMIT:
+        join_retry_count += 1
+        logging.info(
+            f"Server still has the previous connection; rejoining in "
+            f"{JOIN_RETRY_DELAY} s (attempt {join_retry_count}/"
+            f"{JOIN_RETRY_LIMIT})")
+        bpy.app.timers.register(retry_join, first_interval=JOIN_RETRY_DELAY)
+        return
+
+    join_retry_count = 0
+
     if reason != "user":
         bpy.ops.wm.session_notify_user(
             'INVOKE_DEFAULT',
@@ -243,6 +266,15 @@ def on_connection_end(reason="none"):
             title="Session disconnected",
             message=f"{reason}"
         )  # TODO: change op wm.session_notify_user to add ui + change reason (in replication->interface)
+
+
+def retry_join():
+    """Timer callback: run the join again after a refused rejoin."""
+    try:
+        bpy.ops.wm.session_join()
+    except Exception:
+        logging.error("Rejoin retry failed:\n" + traceback.format_exc())
+    return None
 
 
 def setup_logging():
