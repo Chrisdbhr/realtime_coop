@@ -67,16 +67,34 @@ It skips with exit code 0 when the extension is not enabled in the profile.
 
 ## Host the repository for peers
 
-The extension is served as static files, so GitHub Pages is enough; GitLab
-works the same way.
+Releases are published by `.github/workflows/release.yml`: pushing a `v*` tag
+builds the package, generates the repository index and deploys `dist/` to
+GitHub Pages. Nothing is served by hand.
 
-```powershell
-# dist/ must contain the built zip
-blender --command extension server-generate --repo-dir dist
+A peer adds it once: `Get Extensions > dropdown > Add Repository` with
+
+```
+https://chrisdbhr.github.io/realtime_coop/index.json
 ```
 
-Commit `dist/` to the pages branch. A peer then adds it once:
-`Get Extensions > dropdown > Add Repository` with the URL of `index.json`.
+After that Blender notifies them when a new version appears.
+
+### Release procedure
+
+```powershell
+# 1. bump "version" in src/blender_manifest.toml
+git commit -am "chore: release 0.9.1"
+git tag v0.9.1
+git push origin main --tags
+```
+
+The workflow refuses to publish when the tag and the manifest version disagree.
+
+To build locally without CI:
+
+```powershell
+blender --command extension server-generate --repo-dir dist
+```
 
 ## Python: is it the right language?
 

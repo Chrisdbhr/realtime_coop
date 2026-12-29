@@ -1,0 +1,91 @@
+name: Release extension
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  # Blender ships the extension CLI (build/validate/server-generate).
+  # Pinned so a new release cannot silently change the packaging rules.
+  BLENDER_VERSION: "4.5.5"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libsm6
+
+      - name: Install Blender
+        run: |
+          set -euo pipefail
+          mm="${BLENDER_VERSION%.*}"
+          url="https://download.blender.org/release/Blender${mm}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          curl -fsSL "$url" -o /tmp/blender.tar.xz
+          mkdir -p "$HOME/blender"
+          tar -xf /tmp/blender.tar.xz -C "$HOME/blender" --strip-components=1
+          echo "$HOME/blender" >> "$GITHUB_PATH"
+
+      - name: Read version from manifest
+        id: manifest
+        run: |
+          version=$(python3 -c "import tomllib;print(tomllib.load(open('src/blender_manifest.toml','rb'))['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "manifest version: $version"
+
+      - name: Check tag matches manifest
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$tag" != "${{ steps.manifest.outputs.version }}" ]; then
+            echo "Tag v$tag does not match manifest version ${{ steps.manifest.outputs.version }}" >&2
+            exit 1
+          fi
+
+      - name: Validate manifest
+        run: blender --command extension validate src
+
+      - name: Build package
+        run: blender --command extension build --source-dir src --output-dir dist
+
+      - name: Generate repository index
+        run: blender --command extension server-generate --repo-dir dist
+
+      - name: Show output
+        run: ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-${{ steps.manifest.outputs.version }}
+          path: dist
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
