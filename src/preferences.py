@@ -44,8 +44,12 @@ DEFAULT_PRESETS = {
         "server_name": "localhost",
         "ip": "localhost",
         "port": 5555,
-        "use_admin_password": True,
-        "admin_password": "admin",
+        # The host does not use an admin password unless the user turns it
+        # on, and the client authenticates as ADMIN only when its own preset
+        # asks for one. Defaulting this to True made the very first join fail
+        # with "wrong admin password".
+        "use_admin_password": False,
+        "admin_password": "",
         "server_password": "",
     },
 }
@@ -98,7 +102,10 @@ def update_directory(self, context):
     new_dir = Path(self.cache_directory)
     if new_dir.exists() and any(Path(self.cache_directory).iterdir()):
         logging.error("The folder is not empty, choose another one.")
-        self['cache_directory'] = DEFAULT_CACHE_DIR
+        # Blender 5.x rejects id-property assignment on add-on preferences
+        # ("id properties not supported for this type"), so assign the
+        # declared property instead of using the self[name] form.
+        self.cache_directory = DEFAULT_CACHE_DIR
     elif not new_dir.exists():
         logging.info("Target cache folder doesn't exist, creating it.")
         os.makedirs(self.cache_directory, exist_ok=True)
@@ -511,6 +518,9 @@ class SessionPrefs(bpy.types.AddonPreferences):
                 emboss=False)
             if self.conf_session_cache_expanded:
                 box.row().prop(self, "cache_directory", text="Cache directory")
+                box.row().operator(
+                    "wm.session_cleanup_annotations",
+                    text="Remove empty/duplicate annotations")
                 box.row().prop(self, "clear_memory_filecache", text="Clear memory filecache")
                 box.row().operator('wm.session_cache_clear', text=f"Clear cache ({get_folder_size(self.cache_directory)})")
 

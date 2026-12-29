@@ -20,13 +20,76 @@
 #   Scene.grease_pencil was removed and annotations became a stand-alone
 #   datablock type (bpy.types.Annotation, bpy.data.annotations).
 
+import logging
+from uuid import UUID, uuid5
+
 import numpy as np
 
 import bpy
 
+from replication.constants import ADDED, RP_COMMON
+from replication.objects import Node
 from replication.protocol import ReplicatedDatablock
 from .dump_anything import Dumper, Loader
 from .bl_datablock import resolve_datablock_from_uuid
+
+
+# Annotations are identified by name rather than by a random uuid: the same
+# annotation has to keep the same identity across sessions, and a random uuid
+# is re-stamped every time the datablock is registered again. Without this, a
+# peer that rejoins constructs a second annotation with the same content, which
+# in turn gets registered and pushed back, and the count grows without bound.
+ANNOTATION_UUID_NAMESPACE = UUID('3f6c1b8e-1c1e-4f6b-9a2d-5d7e8c9b0a11')
+
+
+def annotation_uuid(name):
+    """Deterministic node uuid for an annotation name."""
+    return str(uuid5(ANNOTATION_UUID_NAMESPACE, name))
+
+
+def ensure_annotation_node(repository, datablock):
+    """Return the graph node for an annotation, creating a stable one if needed.
+
+    ``porcelain.add`` always mints a fresh uuid, so annotations are added
+    through this helper instead: the uuid is derived from the datablock name,
+    which makes reconnects idempotent on both peers.
+    """
+    node = repository.get_node_by_datablock(datablock)
+    if node is not None:
+        return node
+
+    uuid = annotation_uuid(datablock.name)
+    node = repository.graph.get(uuid)
+    if node is not None:
+        node.instance = datablock
+        try:
+            datablock.uuid = uuid
+        except AttributeError:
+            pass
+        return node
+
+    # A node may already exist under a uuid stamped by an older session.
+    previous = getattr(datablock, 'uuid', None)
+    if previous:
+        node = repository.graph.get(previous)
+        if node is not None:
+            node.instance = datablock
+            return node
+
+    node = Node(
+        owner=RP_COMMON,
+        instance=datablock,
+        uuid=uuid,
+        dependencies=[],
+        state=ADDED,
+    )
+    try:
+        datablock.uuid = uuid
+    except AttributeError:
+        pass
+    repository.do_commit(node)
+    logging.debug(f"Registering annotation {datablock.name} as {uuid}")
+    return node
 
 
 # Scalars kept for a layer. 'frames' is handled by hand below because it is a
@@ -162,7 +225,14 @@ class BlAnnotation(ReplicatedDatablock):
 
     @staticmethod
     def construct(data: dict) -> object:
-        return bpy.data.annotations.new(data.get('name') or 'Annotations')
+        # Reuse the local datablock of the same name instead of producing
+        # "Notes.001": annotations are file-global and a duplicate is always a
+        # bug, never a legitimate second copy.
+        name = data.get('name') or 'Annotations'
+        existing = bpy.data.annotations.get(name)
+        if existing is not None:
+            return existing
+        return bpy.data.annotations.new(name)
 
     @staticmethod
     def dump(datablock: object) -> dict:
@@ -187,7 +257,14 @@ class BlAnnotation(ReplicatedDatablock):
     @staticmethod
     def resolve(data: dict) -> object:
         uuid = data.get('uuid')
-        return resolve_datablock_from_uuid(uuid, bpy.data.annotations)
+        found = resolve_datablock_from_uuid(uuid, bpy.data.annotations) if uuid else None
+        if found is None:
+            # Fallback by name: a peer that joins with an annotation from an
+            # older session still resolves to the same datablock.
+            name = data.get('name')
+            if name:
+                found = bpy.data.annotations.get(name)
+        return found
 
     @staticmethod
     def resolve_deps(datablock: object) -> list[object]:

@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.9.2
+
+Fix for annotations that stopped syncing, plus two bugs that made a first join
+fail outright.
+
+### Fixed
+
+- **Annotations kept multiplying and stopped syncing.** Annotation nodes were
+  identified by a random uuid, and `porcelain.add` mints a new one every time
+  it is called, so each rejoin registered the same annotation under a new id.
+  The peer could not resolve that id, constructed a second annotation with the
+  same name, and the new copy was registered and pushed back in turn. A single
+  session reported 578 annotation datablocks this way. Annotations now use a
+  uuid derived from their name (`annotation_uuid`), `resolve` falls back to the
+  name, and `construct` reuses the local datablock of the same name instead of
+  creating `Notes.001`.
+- **Cleanup for files already affected**: `wm.session_cleanup_annotations`
+  (Preferences > Add-ons > Realtime Coop > Cache) removes empty annotations and
+  annotations with identical content. It only runs while no session is active.
+- **Material edits were dropped silently.** Shader node changes often arrive
+  while the material is not owned locally; the handler skipped them. Materials
+  now commit regardless of ownership (last writer wins), like scenes, worlds and
+  collections already did.
+- **First join failed with "wrong admin password".** The generated `localhost`
+  preset authenticated as ADMIN while the host does not use an admin password by
+  default, and a disabled password was sent as the string `"None"`. Disabled
+  passwords are now sent as an empty string and the default preset has no admin
+  password.
+- **Changing the cache directory raised `TypeError`** on Blender 5.x
+  (`id properties not supported for this type`).
+- Presence metadata sent `selected_objects` as a `set`, which broke the viewport
+  widgets with `'set' object is not subscriptable`.
+
 ## 0.9.1
 
 Branding cleanup. No behaviour change.

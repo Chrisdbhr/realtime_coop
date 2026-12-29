@@ -37,6 +37,13 @@ What is actually missing is per-type confidence and the gaps below:
 
 `src/bl_types/bl_annotation.py` — new in this fork.
 
+- [x] Stable identity: node uuid is derived from the annotation name
+  (`annotation_uuid`), `resolve` falls back to the name, and `construct`
+  reuses an existing datablock of the same name. Before this, every rejoin
+  registered all annotations under fresh uuids and each peer constructed a new
+  copy per received commit (578 datablocks in one reported session).
+- [x] Cleanup operator for files already polluted:
+  `wm.session_cleanup_annotations`.
 - [ ] Add `compute_delta()` so a commit sends only the changed layer/frame.
   Today a commit dumps every stroke of every frame.
 - [ ] Ownership policy: the timer locks only while a stroke is pending and
@@ -45,6 +52,20 @@ What is actually missing is per-type confidence and the gaps below:
 - [ ] Annotations are not scene-bound since 5.0 and are added to the repository
   directly (`operators.py`, host and `wm.session_init`). Confirm behaviour when
   a peer joins a session whose annotations were created later.
+- [ ] A rename changes the derived uuid. The node is kept through
+  `get_node_by_datablock`, but the two peers only agree while the name matches:
+  renaming an annotation during a session is untested.
+
+## 2b. Edits made while a datablock is not owned are dropped
+
+Measured with two headless instances: the depsgraph handler only commits when
+`node.owner == username` or `bl_check_common`. An edit made between selecting
+the object and the server acknowledging the lock is lost without a warning.
+Materials were the visible case and now set `bl_check_common = True`; the same
+question applies to meshes, curves and node groups.
+
+- [ ] Decide per type whether last-write-wins is acceptable, or make the handler
+  keep an "edited while not owned" queue and commit after the lock lands.
 
 ## 3. Cache directory migration
 

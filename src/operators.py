@@ -21,6 +21,7 @@
 
 
 import gzip
+import json
 import logging
 import os
 import traceback
@@ -47,6 +48,13 @@ from .handlers import on_scene_update
 from .presence import (SessionStatusWidget, bbox_from_obj,
                        refresh_sidebar_view, presence_viewer, view3d_find)
 from .timers import timers_registry
+
+# Annotations are a Blender 5.0+ datablock type; the module cannot even be
+# imported on 4.x, where annotations live inside grease pencil objects.
+if hasattr(bpy.types, 'Annotation'):
+    from .bl_types.bl_annotation import ensure_annotation_node
+else:
+    ensure_annotation_node = None
 
 
 deleyables = []
@@ -316,7 +324,8 @@ class SessionJoinOperator(bpy.types.Operator):
         settings = utils.get_preferences()
         users = bpy.data.window_managers['WinMan'].online_users
         active_server = get_active_server_preset(context)
-        admin_pass = active_server.admin_password if active_server.use_admin_password else None
+        # See the host side: None would be sent as the string "None".
+        admin_pass = active_server.admin_password if active_server.use_admin_password else ''
         server_pass = active_server.server_password if active_server.use_server_password else ''
 
         users.clear()
@@ -381,7 +390,9 @@ class SessionHostOperator(bpy.types.Operator):
 
         settings = utils.get_preferences()
         users = bpy.data.window_managers['WinMan'].online_users
-        admin_pass = settings.host_admin_password if settings.host_use_admin_password else None
+        # Empty strings when the feature is off: the server compares these
+        # against str() of what it received, and None would arrive as "None".
+        admin_pass = settings.host_admin_password if settings.host_use_admin_password else ''
         server_pass = settings.host_server_password if settings.host_use_server_password else ''
 
         users.clear()
@@ -415,8 +426,11 @@ class SessionHostOperator(bpy.types.Operator):
 
             # Annotations have no scene back-reference since 5.0, so they are
             # not reachable through resolve_deps and must be added directly.
-            for annotation in bpy.data.annotations:
-                porcelain.add(repo, annotation)
+            # ensure_annotation_node uses a name-derived uuid, which keeps the
+            # identity stable when a peer rejoins.
+            if ensure_annotation_node is not None:
+                for annotation in bpy.data.annotations:
+                    ensure_annotation_node(repo, annotation)
 
             porcelain.remote_add(
                 repo,
@@ -489,8 +503,9 @@ class SessionInitOperator(bpy.types.Operator):
             porcelain.add(session.repository, scene)
 
         # Annotations are not scene-bound since 5.0: add them explicitly.
-        for annotation in bpy.data.annotations:
-            porcelain.add(session.repository, annotation)
+        if ensure_annotation_node is not None:
+            for annotation in bpy.data.annotations:
+                ensure_annotation_node(session.repository, annotation)
 
         session.init()
         context.window_manager.session.is_host = True
@@ -1280,6 +1295,54 @@ class FirstLaunch(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class CleanupAnnotationsOperator(bpy.types.Operator):
+    """Delete empty annotations and exact duplicates
+
+    A peer that rejoined a session with an older add-on could end up with
+    hundreds of copies of the same notes. This keeps the first annotation of
+    each identical content and removes the rest.
+    """
+
+    bl_idname = "wm.session_cleanup_annotations"
+    bl_label = "Clean up annotations"
+    bl_description = "Remove empty annotations and annotations with identical content"
+
+    @classmethod
+    def poll(cls, context):
+        return not (session and session.state == STATE_ACTIVE)
+
+    def execute(self, context):
+        from .bl_types.bl_annotation import BlAnnotation
+
+        seen = {}
+        removed_empty = 0
+        removed_duplicate = 0
+
+        for annotation in list(bpy.data.annotations):
+            strokes = sum(
+                len(frame.strokes)
+                for layer in annotation.layers
+                for frame in layer.frames
+            )
+            if strokes == 0:
+                bpy.data.annotations.remove(annotation)
+                removed_empty += 1
+                continue
+
+            signature = json.dumps(
+                BlAnnotation.dump(annotation), sort_keys=True, default=repr)
+            if signature in seen:
+                bpy.data.annotations.remove(annotation)
+                removed_duplicate += 1
+            else:
+                seen[signature] = annotation.name
+
+        self.report(
+            {'INFO'},
+            f"Removed {removed_empty} empty and {removed_duplicate} duplicate annotations")
+        return {'FINISHED'}
+
+
 def menu_func_import(self, context):
     self.layout.operator(SessionLoadSaveOperator.bl_idname, text='Realtime Coop session snapshot (.db)')
 
@@ -1310,6 +1373,7 @@ classes = (
     SessionPresetServerAdd,
     SessionPresetServerEdit,
     SessionPresetServerRemove,
+    CleanupAnnotationsOperator,
     RefreshServerStatus,
     GetDoc,
     FirstLaunch,

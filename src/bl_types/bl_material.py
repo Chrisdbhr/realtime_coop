@@ -477,7 +477,11 @@ class BlMaterial(ReplicatedDatablock):
 
     bl_id = "materials"
     bl_class = bpy.types.Material
-    bl_check_common = False
+    # Shader node edits are the normal way to work on a material and they do
+    # not always arrive while the material is owned locally. Committing them
+    # anyway keeps them in sync (last writer wins) instead of dropping them
+    # silently, the same way scenes, worlds and collections already behave.
+    bl_check_common = True
     bl_icon = 'MATERIAL_DATA'
     bl_reload_parent = False
     bl_reload_child = True

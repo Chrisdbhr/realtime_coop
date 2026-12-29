@@ -88,6 +88,66 @@ def main():
     else:
         print("[skip] uuid property missing (extension not registered)")
 
+    # --- identity: deterministic uuid, no duplicate on rejoin ---------------
+    first = BA.annotation_uuid("Notes")
+    checks["uuid is deterministic"] = first == BA.annotation_uuid("Notes")
+    checks["uuid differs per name"] = first != BA.annotation_uuid("Notes.001")
+
+    peer = bpy.data.annotations.new("PeerNotes")
+    peer_layer = peer.layers.new("Layer1")
+    peer_layer.frames.new(1)
+    payload = {"name": "PeerNotes", "layers": [{"info": "Layer1", "frames": []}]}
+
+    # a peer that joins with an annotation of the same name resolves to that
+    # datablock instead of building "PeerNotes.001"
+    resolved = BA.BlAnnotation.resolve({"uuid": BA.annotation_uuid("PeerNotes"),
+                                        "name": "PeerNotes"})
+    checks["resolve falls back to name"] = resolved is not None and resolved.name == peer.name
+
+    before = len(bpy.data.annotations)
+    constructed = BA.BlAnnotation.construct(payload)
+    checks["construct reuses same name"] = constructed is bpy.data.annotations.get("PeerNotes")
+    checks["construct adds nothing"] = len(bpy.data.annotations) == before
+
+    # --- graph node identity across sessions --------------------------------
+    try:
+        from replication.repository import Repository
+        BT = __import__(f"{package}.bl_types", fromlist=["get_data_translation_protocol"])
+
+        protocol = BT.get_data_translation_protocol()
+
+        def make_repo():
+            return Repository(rdp=protocol, username="tester")
+
+        repo_one = make_repo()
+        node = BA.ensure_annotation_node(repo_one, src)
+        checks["node uuid is name derived"] = node.uuid == BA.annotation_uuid(src.name)
+        again = BA.ensure_annotation_node(repo_one, src)
+        checks["ensure is idempotent"] = again.uuid == node.uuid
+
+        # simulate reconnecting: a brand new repository must produce the same
+        # node id for the same annotation, which is what stops the duplicates
+        repo_two = make_repo()
+        reconnect = BA.ensure_annotation_node(repo_two, src)
+        checks["reconnect keeps node uuid"] = reconnect.uuid == node.uuid
+    except Exception as e:
+        checks["node uuid is name derived"] = False
+        print(f"[fail] repository identity probe raised {type(e).__name__}: {e}")
+
+    # --- cleanup operator ---------------------------------------------------
+    try:
+        empty = bpy.data.annotations.new("EmptyNotes")
+        duplicate = bpy.data.annotations.new("DupNotes")
+        BA.BlAnnotation.load(BA.BlAnnotation.dump(src), duplicate)
+        before = len(bpy.data.annotations)
+        bpy.ops.wm.session_cleanup_annotations()
+        after = len(bpy.data.annotations)
+        checks["cleanup removes junk"] = after < before
+        print(f"[info] cleanup: {before} -> {after} annotations")
+    except Exception as e:
+        checks["cleanup removes junk"] = False
+        print(f"[fail] cleanup probe raised {type(e).__name__}: {e}")
+
     failed = [name for name, ok in checks.items() if not ok]
     for name, ok in checks.items():
         print(f"[{'ok' if ok else 'FAIL'}] {name}")

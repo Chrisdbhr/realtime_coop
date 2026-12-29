@@ -192,20 +192,16 @@ class AnnotationUpdates(Timer):
         return annotation_signature(datablock)
 
     def _ensure_node(self, datablock):
-        """Make sure the annotation is tracked, returning its uuid."""
-        uuid = getattr(datablock, 'uuid', None)
-        node = session.repository.graph.get(uuid) if uuid else None
+        """Make sure the annotation is tracked, returning its node uuid."""
+        from .bl_types.bl_annotation import ensure_annotation_node
 
-        if node is None:
-            try:
-                uuid = porcelain.add(session.repository, datablock)
-                logging.debug(f"Tracking annotation {datablock.name} as {uuid}")
-            except Exception as e:
-                logging.warning(f"Could not track annotation {datablock.name}: {e}")
-                return None
-            node = session.repository.graph.get(uuid)
+        try:
+            node = ensure_annotation_node(session.repository, datablock)
+        except Exception as e:
+            logging.warning(f"Could not track annotation {datablock.name}: {e}")
+            return None
 
-        return uuid if node else None
+        return node.uuid if node else None
 
     def execute(self):
         if not (session and session.state == STATE_ACTIVE):
@@ -336,7 +332,9 @@ class DynamicRightSelectTimer(Timer):
                     self._last_selection = current_selection
 
                     user_metadata = {
-                        'selected_objects': current_selection
+                        # The presence widgets index this list, and a set does
+                        # not survive the metadata round trip.
+                        'selected_objects': list(current_selection)
                     }
 
                     porcelain.update_user_metadata(session.repository, user_metadata)

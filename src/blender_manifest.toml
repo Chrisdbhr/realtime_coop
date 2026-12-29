@@ -2,7 +2,7 @@ schema_version = "1.0.0"
 # Fork of multi_user by Swann Martinez (GPL-3.0-or-later).
 # See NOTICE for the list of changes made by this fork.
 id = "realtime_coop"
-version = "0.9.1"
+version = "0.9.2"
 name = "Realtime Coop Creation"
 blender_version_min = "4.5.0"
 tagline = "Real-time collaboration in Blender with annotation sync"
