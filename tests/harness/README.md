@@ -93,3 +93,25 @@ visual proof that both files carry the same notes. The scene render is compared
 with a small tolerance because EEVEE is not bit-exact between processes.
 `REALTIME_COOP_LOG_LEVEL=TRACE` enables the per-tick annotation lines; the
 server subprocess is started at DEBUG or above because it has no TRACE level.
+
+## Long-session soak
+
+`soak_host.py` / `soak_client.py` keep a session alive in real time instead of
+pumping as fast as possible. Fifteen cycles of 20 s each (`RC_SOAK_CYCLES`,
+`RC_SOAK_SECONDS`) with edits every cycle, notes every third cycle:
+
+```powershell
+$env:RC_RUN = "$env:TEMP\opencode\rc-test\run-soak"
+$env:RC_PORT = "5663"
+$env:RC_SOAK_CYCLES = "15"; $env:RC_SOAK_SECONDS = "20"
+$env:BLENDER_USER_CONFIG = "...\cfg-a"; $env:BLENDER_USER_EXTENSIONS = "...\ext-a"
+Start-Process $b -ArgumentList @("--background", "--python", "soak_host.py") -WindowStyle Hidden
+Start-Sleep -Seconds 5
+$env:BLENDER_USER_CONFIG = "...\cfg-b"; $env:BLENDER_USER_EXTENSIONS = "...\ext-b"
+Start-Process $b -ArgumentList @("--background", "--python", "soak_client.py") -Wait
+```
+
+Both sides log per cycle `nodes`, `annotations`, `strokes` and `state`, so a
+leak shows up as a rising node or annotation count. Compare the two snapshots
+with `compare_snapshots.py` afterwards; each cache folder should stay in the
+kilobytes.

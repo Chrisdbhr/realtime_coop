@@ -54,7 +54,11 @@ def build_scene():
         bsdf.inputs["Base Color"].default_value = (0.1, 0.2, 0.3, 1.0)
     mesh.materials.append(material)
 
-    world = bpy.data.worlds.new("TestWorld")
+    # Reuse the startup world when there is one: creating a second world would
+    # leave the default world unlinked, and an unreferenced datablock is not
+    # replicated (so the snapshots would differ for no good reason).
+    world = scene.world or bpy.data.worlds.new("TestWorld")
+    world.name = "TestWorld"
     scene.world = world
     world.use_nodes = True
     bg = world.node_tree.nodes.get("Background")
