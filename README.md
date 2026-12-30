@@ -21,7 +21,8 @@ across machines.
 - **Annotations replicate on Blender 5.x.** New `bl_types/bl_annotation.py`
   plus a rewritten `AnnotationUpdates` timer. A commit is sent once the stroke
   stops growing, not on every tick. Notes are merged by stroke content, so two
-  peers drawing into the same annotation do not lose each other's strokes.
+  peers drawing into the same annotation do not lose each other's strokes, and
+  erasing a stroke or dragging its points reaches the other side.
 - **Annotations survive rejoins.** They are roots of the session index; when a
   peer appears the host pushes the full annotation and refreshes the server
   snapshot. Empty/duplicate annotations left by older versions are cleaned

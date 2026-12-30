@@ -216,11 +216,14 @@ class AnnotationUpdates(Timer):
 
     def prune(self):
         """Drop cached state for annotations that no longer exist."""
-        from .bl_types.bl_annotation import annotation_uuid
+        from .bl_types.bl_annotation import (annotation_uuid,
+                                             forget_remote_snapshot)
 
         alive = set()
+        names = set()
         repository = session.repository if session else None
         for datablock in bpy.data.annotations:
+            names.add(datablock.name)
             uuid = getattr(datablock, 'uuid', None)
             if uuid:
                 alive.add(uuid)
@@ -234,6 +237,12 @@ class AnnotationUpdates(Timer):
             for key in list(cache):
                 if key not in alive:
                     del cache[key]
+
+        # The "strokes the other peer had" snapshot dies with its annotation.
+        from .bl_types import bl_annotation
+        for name in list(bl_annotation._remote_stroke_keys):
+            if name not in names:
+                forget_remote_snapshot(name)
         return len(alive)
 
     def execute(self):

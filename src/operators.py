@@ -52,9 +52,11 @@ from .timers import timers_registry
 # Annotations are a Blender 5.0+ datablock type; the module cannot even be
 # imported on 4.x, where annotations live inside grease pencil objects.
 if hasattr(bpy.types, 'Annotation'):
-    from .bl_types.bl_annotation import ensure_annotation_node
+    from .bl_types.bl_annotation import (ensure_annotation_node,
+                                         reset_remote_snapshots)
 else:
     ensure_annotation_node = None
+    reset_remote_snapshots = None
 
 
 deleyables = []
@@ -186,6 +188,12 @@ def initialize_session():
     """
     global join_retry_count
     join_retry_count = 0
+
+    # A new session starts with no idea of what the other peer has, so the
+    # first incoming commit can only add strokes; otherwise a peer joining with
+    # an older file would delete the notes of the side that stayed.
+    if reset_remote_snapshots is not None:
+        reset_remote_snapshots()
 
     runtime_settings = bpy.context.window_manager.session
 

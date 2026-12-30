@@ -195,6 +195,52 @@ def stroke_key(stroke):
     return stroke_key_data(dump_stroke(stroke))
 
 
+# Strokes last received from the other peer, per annotation name:
+# {(layer info, frame number, stroke key)}. Merge alone can only add, so an
+# erased stroke or a dragged point would stay on the other peer forever: the
+# removal pass deletes exactly the strokes the peer used to have and no longer
+# sends, leaving strokes that were drawn locally and never sent untouched.
+_remote_stroke_keys = {}
+
+
+def reset_remote_snapshots():
+    """Forget what the other peer had; called when a session starts."""
+    _remote_stroke_keys.clear()
+
+
+def forget_remote_snapshot(name):
+    _remote_stroke_keys.pop(name, None)
+
+
+def _incoming_stroke_keys(data):
+    keys = set()
+    for layer_data in data.get('layers', []):
+        info = layer_data.get('info') or 'Note'
+        for frame_data in layer_data.get('frames', []):
+            number = frame_data['frame_number']
+            for stroke_data in frame_data.get('strokes', []):
+                keys.add((info, number, stroke_key_data(stroke_data)))
+    return keys
+
+
+def _remove_strokes(datablock, keys):
+    """Remove local strokes whose identity is in ``keys``."""
+    removed = 0
+    for layer in datablock.layers:
+        for frame in layer.frames:
+            doomed = [
+                stroke for stroke in frame.strokes
+                if (layer.info, frame.frame_number, stroke_key(stroke)) in keys
+            ]
+            for stroke in doomed:
+                frame.strokes.remove(stroke)
+                removed += 1
+        # Empty frames are kept: the layer/frame structure is how the other
+        # peer addresses its strokes, and dropping a frame would move the next
+        # incoming commit onto a fresh one.
+    return removed
+
+
 def apply_layer_scalars(layer, layer_data):
     scalars = {k: v for k, v in layer_data.items() if k in LAYER_PROPERTIES}
     if scalars:
@@ -458,8 +504,25 @@ class BlAnnotation(ReplicatedDatablock):
         # can draw into the same annotation between two commits; replacing the
         # layers discarded the strokes that were not in the incoming dump, and
         # the notes silently lost content. Additions from both sides are
-        # unioned here; a stroke that was erased locally is not resurrected as
-        # long as the other peer does not still have it.
+        # unioned here.
+        #
+        # Adding is not enough once a stroke can be erased or its points moved:
+        # the peer sends the strokes it still has, so whatever it used to send
+        # and no longer does was deleted on that side. Only those keys are
+        # removed, therefore a stroke drawn locally and not pushed yet survives
+        # an incoming commit.
+        name = datablock.name
+        incoming = _incoming_stroke_keys(data)
+        previous = _remote_stroke_keys.get(name, set())
+        stale = previous - incoming
+        if stale:
+            removed = _remove_strokes(datablock, stale)
+            if removed:
+                logging.info(
+                    f"Annotation {name}: removed {removed} stroke(s) erased by "
+                    f"the other peer")
+        _remote_stroke_keys[name] = incoming
+
         local_layers = {layer.info: layer for layer in datablock.layers}
 
         for layer_data in data.get('layers', []):

@@ -4,6 +4,7 @@ import sys
 import time
 
 import bpy
+import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness_lib as H
@@ -122,6 +123,20 @@ if host_extra is not None:
 
 H.add_strokes(shared_notes, (70.0, 72.0), points=4)
 print("[client] phase D added strokes to shared notes")
+
+# Erase one stroke and drag a point of another. The host has both, so it must
+# drop the erased one instead of keeping it forever and must replace the moved
+# one instead of ending up with two copies.
+shared_frame = shared_notes.layers[0].frames[0]
+if len(shared_frame.strokes) >= 2:
+    shared_frame.strokes.remove(shared_frame.strokes[0])
+    print("[client] phase D erased one shared stroke")
+    dragged = shared_frame.strokes[0]
+    coords = np.empty(len(dragged.points) * 3, dtype=np.float32)
+    dragged.points.foreach_get("co", coords)
+    coords[0] += 3.0
+    dragged.points.foreach_set("co", coords)
+    print("[client] phase D moved a point of a shared stroke")
 
 for name, mutate in (
         ("HostCone", lambda o: setattr(o.location, "z", o.location.z + 2.0)),

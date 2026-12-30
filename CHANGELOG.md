@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.6
+
+- **Erasing a stroke or dragging its points now reaches the other peer.** The
+  merge only ever added: the peer kept the erased stroke forever, and moving a
+  point produced a second stroke next to the old one. A commit still carries the
+  full annotation, and the receiver removes exactly the strokes that peer used
+  to send and no longer does. Strokes drawn locally and not pushed yet are not
+  in that set, so concurrent drawing still merges instead of losing content.
+  The set is reset when a session starts, so the first commit can only add —
+  a peer joining with an older file cannot delete the notes of the side that
+  stayed.
+
 ## 0.9.5
 
 - **Rejoining right after quitting failed.** The server keeps the previous

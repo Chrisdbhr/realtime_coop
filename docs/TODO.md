@@ -57,9 +57,14 @@ What is actually missing is per-type confidence and the gaps below:
 - [x] The maintenance prune looks nodes up in the repository instead of assuming
   a name-derived uuid; it no longer wipes the push cache every tick (which made
   annotations stop syncing after the first commit).
-- [ ] Erasing a stroke does not propagate: the merge only adds content. Needs a
-  tombstone or an explicit delete op. Editing point positions of an existing
-  stroke creates a second stroke (different digest) instead of replacing it.
+- [x] Erasing a stroke and dragging its points now propagate. A commit still
+  carries the full annotation, but the receiver also gets the set of strokes
+  that peer used to have, so it removes what disappeared. Strokes drawn locally
+  since the last commit are not in that set and survive; the set is cleared when
+  a session starts, so a joining peer with an older file cannot delete notes.
+  Known limit: if both peers keep drawing while one erases, the last push wins
+  for the erased stroke — the eraser must stop drawing on that annotation for
+  the deletion to land.
 - [ ] Add `compute_delta()` so a commit sends only the changed layer/frame.
   Today a commit dumps every stroke of every frame, and the full push on a
   rejoin sends everything.

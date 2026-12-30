@@ -9,6 +9,7 @@ in the current profile, so it can sit in a suite without breaking setups that
 have not installed it yet.
 """
 
+import copy
 import sys
 
 import bpy
@@ -85,6 +86,45 @@ def main():
     checks["load keeps local strokes"] = (
         len(target.layers[0].frames[0].strokes) == before_merge)
     target.layers[0].frames[0].strokes.remove(local_extra)
+
+    # Erasing on the peer: its dump stops containing a stroke it used to send,
+    # so the local copy has to drop it. That is the case the merge alone could
+    # never handle. Do this after the re-add above so the "peer state" is the
+    # full dump again.
+    BA.BlAnnotation.load(dumped, target)
+    before_erase = len(target.layers[0].frames[0].strokes)
+    reduced = copy.deepcopy(dumped)
+    reduced["layers"][0]["frames"][0]["strokes"].pop()
+    BA.BlAnnotation.load(reduced, target)
+    checks["erase propagates"] = (
+        len(target.layers[0].frames[0].strokes) == before_erase - 1)
+    BA.BlAnnotation.load(dumped, target)
+    checks["resend restores erased stroke"] = (
+        len(target.layers[0].frames[0].strokes) == before_erase)
+
+    # Dragging a point changes the digest, so the peer stops sending the old
+    # stroke and sends the moved one. Both must not survive.
+    moved = copy.deepcopy(dumped)
+    stroke_data = moved["layers"][0]["frames"][0]["strokes"][0]
+    coords = np.frombuffer(stroke_data["points"], dtype=np.float32).copy()
+    coords += 1.0
+    stroke_data["points"] = coords.tobytes()
+    BA.BlAnnotation.load(moved, target)
+    checks["moved stroke replaces the old one"] = (
+        len(target.layers[0].frames[0].strokes) == before_erase)
+    BA.BlAnnotation.load(dumped, target)
+    checks["moving back replaces again"] = (
+        len(target.layers[0].frames[0].strokes) == before_erase)
+
+    # A fresh session knows nothing about the peer; the first commit can only
+    # add, otherwise a peer joining with an older file would wipe the notes.
+    BA.reset_remote_snapshots()
+    empty = copy.deepcopy(dumped)
+    empty["layers"][0]["frames"][0]["strokes"] = []
+    BA.BlAnnotation.load(empty, target)
+    checks["first commit never erases"] = (
+        len(target.layers[0].frames[0].strokes) == before_erase)
+    BA.reset_remote_snapshots()
 
     signature = BA.annotation_signature(src)
     checks["signature is stable"] = BA.annotation_signature(src) == signature
