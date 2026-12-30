@@ -397,6 +397,10 @@ class SESSION_PT_advanced_settings(bpy.types.Panel):
                 settings, "auto_cleanup_annotations",
                 text="Auto clean annotations on load / host")
             cache_section_row = cache_section.row()
+            cache_section_row.prop(
+                settings, "own_annotation_layer",
+                text="Keep my own annotation layer active")
+            cache_section_row = cache_section.row()
             cache_section_row.label(text="Clear memory filecache:")
             cache_section_row.prop(settings, "clear_memory_filecache", text="")
             cache_section_row = cache_section.row()

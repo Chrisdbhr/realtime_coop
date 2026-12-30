@@ -20,6 +20,7 @@
 #   Scene.grease_pencil was removed and annotations became a stand-alone
 #   datablock type (bpy.types.Annotation, bpy.data.annotations).
 
+import colorsys
 import hashlib
 import json
 import logging
@@ -128,13 +129,15 @@ LAYER_PROPERTIES = [
     'annotation_onion_before_color',
     'annotation_onion_after_color',
     'annotation_onion_use_custom_color',
-    'annotation_hide',
-    'lock',
-    'lock_frame',
     'is_ruler',
-    'select',
     'show_in_front',
 ]
+
+# Per-view state, deliberately not replicated. The eye toggle, the lock and the
+# selection belong to whoever is looking at the annotation: sending them meant
+# that hiding the other peer's layer in your own viewport travelled back and
+# hid it for them, and their dump hid it again right after they turned it on.
+LOCAL_LAYER_STATE = ('annotation_hide', 'lock', 'lock_frame', 'select')
 
 
 def dump_points(stroke):
@@ -241,6 +244,25 @@ def _remove_strokes(datablock, keys):
     return removed
 
 
+def _layer_state(layer):
+    """Replicated layer properties, normalised for hashing."""
+    state = {}
+    for name in LAYER_PROPERTIES:
+        value = getattr(layer, name, None)
+        if isinstance(value, bool):
+            state[name] = value
+        elif isinstance(value, float):
+            state[name] = round(value, 4)
+        elif isinstance(value, int):
+            state[name] = value
+        else:
+            try:
+                state[name] = [round(float(c), 4) for c in value]
+            except TypeError:
+                state[name] = str(value)
+    return state
+
+
 def apply_layer_scalars(layer, layer_data):
     scalars = {k: v for k, v in layer_data.items() if k in LAYER_PROPERTIES}
     if scalars:
@@ -297,14 +319,7 @@ def annotation_signature(datablock):
     for layer in datablock.layers:
         digest.update(layer.info.encode('utf-8', 'replace'))
         digest.update(b'\0')
-        digest.update(json.dumps([
-            round(float(layer.annotation_opacity), 4),
-            [round(float(c), 4) for c in layer.color],
-            round(float(layer.thickness), 4),
-            bool(layer.show_in_front),
-            bool(layer.annotation_hide),
-            bool(layer.lock),
-        ]).encode())
+        digest.update(json.dumps(_layer_state(layer), sort_keys=True).encode())
         for frame in layer.frames:
             digest.update(frame.frame_number.to_bytes(4, 'little', signed=True))
             for stroke in frame.strokes:
@@ -316,6 +331,43 @@ def annotation_signature(datablock):
                     stroke.points.foreach_get('co', buffer)
                     digest.update(buffer.tobytes())
     return digest.hexdigest()
+
+
+# One stroke colour per user, derived from the name so both peers agree on it
+# without sending it. Saturation/value stay constant; only the hue varies.
+def user_layer_color(username):
+    digest = hashlib.blake2b(username.encode('utf-8'), digest_size=2).digest()
+    hue = int.from_bytes(digest, 'little') / 65535.0
+    return colorsys.hsv_to_rgb(hue, 0.75, 0.95)
+
+
+def ensure_own_layer(datablock, username):
+    """Create or select the annotation layer named after ``username``.
+
+    Notes from two peers used to pile up in one layer, so an eraser could not
+    be pointed at the other's scribbles and the layer colour could not tell
+    them apart. Layers replicate by name, so a layer per user is enough: no
+    protocol change, and the strokes of each side stay separable.
+    """
+    if not username:
+        return None
+
+    layers = datablock.layers
+    for index, layer in enumerate(layers):
+        if layer.info == username:
+            if layers.active_index != index:
+                layers.active_index = index
+            return layer
+
+    layer = layers.new(username)
+    # A fresh layer reports thickness 0 while the RNA range is 1..10; the dump
+    # clamps it, so set the clamped value here and the layer does not look
+    # changed again right after the first push.
+    layer.thickness = 1
+    layer.color = user_layer_color(username)
+    layers.active_index = len(layers) - 1
+    logging.debug(f"Annotation {datablock.name}: created layer {username}")
+    return layer
 
 
 def annotation_stroke_count(datablock):

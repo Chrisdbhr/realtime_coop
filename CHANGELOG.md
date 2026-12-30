@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.8
+
+- **The layer eye toggle is local again.** The hide flag travelled with the
+  commit, so hiding the other peer's notes in your viewport hid them for them
+  too, and their next push hid the layer again right after you turned it back
+  on — the "starts hidden, I show it, it hides again" behaviour. Hide, lock and
+  selection are per-view state now: not dumped, not loaded, and toggling them
+  no longer triggers a commit. Colour, opacity, thickness, onion skinning and
+  "in front" still replicate.
+
+## 0.9.7
+
+- **One annotation layer per user.** Notes from two peers used to pile up in
+  the same layer, so the eraser could not be aimed at the other person's
+  scribbles. While connected, a layer named after the local user is created on
+  every scene-bound annotation and kept active, with a colour derived from the
+  name (both peers compute the same one, nothing extra on the wire). Layers
+  already replicate by name, so strokes stay separable with no protocol change.
+  Preference > Cache: "Keep my own annotation layer active" turns it off.
+
 ## 0.9.6
 
 - **Erasing a stroke or dragging its points now reaches the other peer.** The

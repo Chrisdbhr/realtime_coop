@@ -214,6 +214,25 @@ class AnnotationUpdates(Timer):
 
         return node.uuid if node else None
 
+    def _keep_own_layer_active(self, datablock):
+        """Put the user's own layer back in charge of new strokes."""
+        if not getattr(self._settings, 'own_annotation_layer', True):
+            return
+        username = self._settings.username
+        if not username:
+            return
+        from .bl_types.bl_annotation import annotation_scenes, ensure_own_layer
+        # Only the annotations the viewport can draw on: giving an unused
+        # datablock a layer per peer would just replicate empty layers.
+        if not annotation_scenes(datablock):
+            return
+        try:
+            ensure_own_layer(datablock, username)
+        except Exception as e:
+            logging.warning(
+                f"Could not select the annotation layer of {username} on "
+                f"{datablock.name}: {e}")
+
     def prune(self):
         """Drop cached state for annotations that no longer exist."""
         from .bl_types.bl_annotation import (annotation_uuid,
@@ -258,6 +277,8 @@ class AnnotationUpdates(Timer):
         alive = set()
 
         for datablock in bpy.data.annotations:
+            self._keep_own_layer_active(datablock)
+
             uuid = self._ensure_node(datablock)
             if not uuid:
                 continue

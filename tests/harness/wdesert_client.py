@@ -138,6 +138,14 @@ if len(shared_frame.strokes) >= 2:
     dragged.points.foreach_set("co", coords)
     print("[client] phase D moved a point of a shared stroke")
 
+# The eye toggle is local: hide our own layer and the host must keep it
+# visible on its side, in spite of every commit that follows.
+for layer in shared_notes.layers:
+    if layer.info == "coala":
+        layer.annotation_hide = True
+        print("[client] phase D hid the coala layer locally")
+        break
+
 for name, mutate in (
         ("HostCone", lambda o: setattr(o.location, "z", o.location.z + 2.0)),
         ("HostCubeB", lambda o: setattr(o.scale, "x", 1.6)),

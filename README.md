@@ -27,6 +27,10 @@ across machines.
   peer appears the host pushes the full annotation and refreshes the server
   snapshot. Empty/duplicate annotations left by older versions are cleaned
   automatically on load and before hosting.
+- **Each peer draws into their own layer.** While connected, a layer named
+  after the local user is created on scene-bound annotations and kept active,
+  coloured from a hash of the name. The eye toggle and the lock stay local to
+  each viewport; they are not replicated.
 - **Textures resolve across machines.** Image paths look for the local cache
   first, then next to the blend; a missing source now skips the file transfer
   instead of aborting host sync.

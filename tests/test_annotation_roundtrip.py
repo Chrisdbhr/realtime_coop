@@ -148,6 +148,25 @@ def main():
     checks["signature sees layer property"] = BA.annotation_signature(src) != signature
     src.layers[0].thickness = max(1, int(src.layers[0].thickness) - 1)
 
+    # Hiding a layer is local to the viewport. It used to travel with the
+    # commit, so the other peer's eye toggle hid the layer here too and its
+    # next dump hid it again right after it was turned back on.
+    visibility = BA.annotation_signature(src)
+    src.layers[0].annotation_hide = True
+    checks["hiding a layer is not a commit"] = (
+        BA.annotation_signature(src) == visibility)
+    src.layers[0].annotation_hide = False
+
+    src.layers[0].annotation_hide = True
+    hidden_dump = BA.BlAnnotation.dump(src)
+    checks["dump skips the eye toggle"] = (
+        "annotation_hide" not in hidden_dump["layers"][0])
+    target.layers[0].annotation_hide = False
+    BA.BlAnnotation.load(hidden_dump, target)
+    checks["load keeps the local eye toggle"] = (
+        target.layers[0].annotation_hide is False)
+    src.layers[0].annotation_hide = False
+
     if hasattr(src, "uuid"):
         src.uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
         resolved = BA.BlAnnotation.resolve({"uuid": src.uuid})
@@ -277,6 +296,29 @@ def main():
     if bpy.data.annotations.get("AutoKept") is not None:
         bpy.data.annotations.remove(kept)
     prefs.auto_cleanup_annotations = True
+
+    # --- one layer per user --------------------------------------------------
+    layer_ann = bpy.data.annotations.new("LayerTest")
+    layer_ann.layers.new("Layer1")
+    own = BA.ensure_own_layer(layer_ann, "chris")
+    checks["own layer created"] = (
+        own is not None and [l.info for l in layer_ann.layers] == ["Layer1", "chris"])
+    checks["own layer is active"] = layer_ann.layers.active_index == 1
+    checks["own layer has usable thickness"] = int(own.thickness) >= 1
+    BA.ensure_own_layer(layer_ann, "chris")
+    checks["own layer is idempotent"] = len(layer_ann.layers) == 2
+    layer_ann.layers.active_index = 0
+    BA.ensure_own_layer(layer_ann, "chris")
+    checks["own layer stays active"] = layer_ann.layers.active_index == 1
+    checks["layer color is per user"] = (
+        BA.user_layer_color("chris") != BA.user_layer_color("coala"))
+    checks["layer color is stable"] = (
+        BA.user_layer_color("chris") == BA.user_layer_color("chris"))
+    other = BA.ensure_own_layer(layer_ann, "coala")
+    checks["second user gets own layer"] = (
+        other is not None
+        and [l.info for l in layer_ann.layers] == ["Layer1", "chris", "coala"])
+    bpy.data.annotations.remove(layer_ann)
 
     failed = [name for name, ok in checks.items() if not ok]
     for name, ok in checks.items():

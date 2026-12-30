@@ -111,6 +111,9 @@ def annotation_state():
                 frames.append({"frame": frame.frame_number, "strokes": sorted(
                     strokes, key=lambda stroke: stroke["digest"])})
             layers.append({"info": layer.info, "frames": frames})
+        # Layer order is local: each peer creates its own layer first. The
+        # content is what matters, so compare layers by name.
+        layers.sort(key=lambda layer: layer["info"])
         out.append({"name": annotation.name, "layers": layers})
     return sorted(out, key=lambda a: a["name"])
 
@@ -296,10 +299,17 @@ def world_snapshot():
         objects[obj.name] = data
 
     materials = {}
-    for material in bpy.data.materials:
-        if material.name in USER_NAMES:
+    mesh_names = set()
+    for obj in bpy.data.objects:
+        if obj.name in USER_NAMES or obj.name.startswith("_"):
             continue
-        materials[material.name] = _material_state(material)
+        if obj.type == 'MESH' and obj.data is not None:
+            mesh_names.add(obj.data.name)
+        for slot in obj.material_slots:
+            material = slot.material
+            if material is None or material.name in USER_NAMES:
+                continue
+            materials[material.name] = _material_state(material)
 
     worlds = {}
     for world in bpy.data.worlds:
@@ -333,8 +343,8 @@ def world_snapshot():
             (a.name, int(a.users)) for a in bpy.data.annotations),
         "datablock_counts": {
             "objects": len(bpy.data.objects),
-            "meshes": len(bpy.data.meshes),
-            "materials": len(bpy.data.materials),
+            "meshes": len(mesh_names),
+            "materials": len(materials),
             "annotations": len(bpy.data.annotations),
             "collections": len(bpy.data.collections),
         },
@@ -410,7 +420,14 @@ def make_mesh_object(name, primitive="cube", size=1.0, location=(0, 0, 0)):
 
 
 def add_strokes(annotation, origins, points=4):
-    layer = annotation.layers[0] if len(annotation.layers) else annotation.layers.new("Layer1")
+    # Draw where the viewport would draw: the active layer. The extension keeps
+    # the local user's own layer active while connected.
+    layers = annotation.layers
+    if len(layers):
+        index = min(max(0, layers.active_index), len(layers) - 1)
+        layer = layers[index]
+    else:
+        layer = layers.new("Layer1")
     frames = layer.frames
     frame = frames[0] if len(frames) else frames.new(1)
     for origin in origins:

@@ -184,6 +184,9 @@ print("[host] after client rejoin:", H.session_state())
 for annotation in bpy.data.annotations:
     strokes = sum(len(f.strokes) for l in annotation.layers for f in l.frames)
     print(f"[host]   {annotation.name}: strokes={strokes}")
+if shared_notes is not None:
+    print("[host] layer visibility:",
+          [(l.info, bool(l.annotation_hide)) for l in shared_notes.layers])
 
 late.location.x += 1.0
 H.add_strokes(shared_notes, (20.0,), points=4)

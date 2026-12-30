@@ -267,6 +267,13 @@ class SessionPrefs(bpy.types.AddonPreferences):
             "strokes and no scene, remove exact duplicate content, and bind "
             "a scene whose annotation pointer is empty"),
         default=True)  # type:ignore
+    own_annotation_layer: bpy.props.BoolProperty(
+        name="Own annotation layer",
+        description=(
+            "While connected, keep a layer named after you active in each "
+            "annotation, so your strokes stay in your own layer and can be "
+            "told apart from the other peer's"),
+        default=True)  # type:ignore
     connection_timeout: bpy.props.IntProperty(
         name='connection timeout',
         description='connection timeout before disconnection',

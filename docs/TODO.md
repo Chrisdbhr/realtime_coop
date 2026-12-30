@@ -77,6 +77,17 @@ What is actually missing is per-type confidence and the gaps below:
   only when the scene pointer is empty (never steals another annotation),
   `BlScene` carries the pointer, and the cleanup operator rebinds an empty
   scene.
+- [x] The eye toggle, the lock and the selection are per-view state: they used
+  to be replicated, so hiding the other peer's layer in your viewport hid it for
+  them too and their next push hid it again right after you turned it back on.
+  They are no longer dumped, loaded or part of the change signature.
+- [x] One layer per user: a layer named after the local user is kept active on
+  scene-bound annotations (preference `own_annotation_layer`), with a hue
+  derived from the name. Layers replicate by name, so no protocol change and the
+  strokes of each side stay separable for erasing or hiding.
+- [ ] A layer can be hidden locally; there is no per-user "hide everything but
+  mine" shortcut yet, and the layer panel does not mark which layer belongs to
+  which peer.
 - [ ] A rename changes the derived uuid. The node is kept through
   `get_node_by_datablock`, but the two peers only agree while the name matches:
   renaming an annotation during a session is untested.
