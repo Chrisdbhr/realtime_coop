@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.11
+
+- **New icons.** The panel icons and the store assets are generated from
+  geometry (`docs/store/generate_icons.py`, `docs/store/make_assets.py`), so the
+  binaries are ours and can be released as CC0, which the extension platform
+  requires. Same file names and 500x500 size as before.
+
 ## 0.9.10
 
 - **Store submission prep.** The manifest now credits the upstream author and
