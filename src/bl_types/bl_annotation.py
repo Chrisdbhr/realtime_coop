@@ -206,13 +206,34 @@ def stroke_key(stroke):
 _remote_stroke_keys = {}
 
 
+# Strokes erased in this session, per annotation name. They are erased again
+# whenever another peer's commit still carries them, because with three peers a
+# stroke erased here can arrive right back from a peer that had not applied the
+# deletion yet. Cleared when a session starts.
+_local_tombstones = {}
+
+
 def reset_remote_snapshots():
     """Forget what the other peer had; called when a session starts."""
     _remote_stroke_keys.clear()
+    _local_tombstones.clear()
 
 
 def forget_remote_snapshot(name):
     _remote_stroke_keys.pop(name, None)
+    _local_tombstones.pop(name, None)
+
+
+def add_tombstones(name, keys):
+    """Remember erased strokes so peers cannot send them back."""
+    if not keys:
+        return
+    tombstones = _local_tombstones.setdefault(name, set())
+    tombstones.update(keys)
+
+
+def tombstone_keys(name):
+    return _local_tombstones.get(name, set())
 
 
 def _incoming_stroke_keys(data):
@@ -370,12 +391,38 @@ def ensure_own_layer(datablock, username):
     return layer
 
 
+def annotation_stroke_keys(datablock):
+    """Identity of every stroke, as (layer info, frame number, digest)."""
+    keys = set()
+    for layer in datablock.layers:
+        for frame in layer.frames:
+            for stroke in frame.strokes:
+                keys.add((layer.info, frame.frame_number, stroke_key(stroke)))
+    return keys
+
+
 def annotation_stroke_count(datablock):
     return sum(
         len(frame.strokes)
         for layer in datablock.layers
         for frame in layer.frames
     )
+
+
+def set_own_layer_only(datablock, username, enabled):
+    """Hide every layer but the user's, or show all layers again.
+
+    Purely local: the hide flag is per-view state (see LOCAL_LAYER_STATE), so
+    hiding the other peers' scribbles here never reaches their viewport.
+    Returns how many layers were left visible.
+    """
+    visible = 0
+    for layer in datablock.layers:
+        hidden = bool(enabled) and layer.info != username
+        layer.annotation_hide = hidden
+        if not hidden:
+            visible += 1
+    return visible
 
 
 def annotation_point_count(datablock):
@@ -527,6 +574,11 @@ class BlAnnotation(ReplicatedDatablock):
     bl_check_common = False
     bl_icon = 'GREASEPENCIL'
     bl_reload_parent = False
+    # A note is pushed as a DeepDiff delta against the previous commit instead
+    # of the whole annotation, so a stroke added to one layer no longer resends
+    # every stroke of every frame. The receiver rebuilds the full dump from the
+    # delta before BlAnnotation.load runs, so merging is unchanged.
+    use_delta = True
 
     @staticmethod
     def construct(data: dict) -> object:
@@ -541,11 +593,20 @@ class BlAnnotation(ReplicatedDatablock):
 
     @staticmethod
     def dump(datablock: object) -> dict:
-        return {
+        data = {
             'name': datablock.name,
             'layers': [dump_layer(layer) for layer in datablock.layers],
             'scenes': dump_scene_bindings(datablock),
         }
+        # Tombstones for the strokes erased in this session. They travel on
+        # every commit until the session ends: with more than two peers a
+        # stroke erased here comes back from a peer that had not applied the
+        # deletion yet, and the receiver needs the tombstone to drop it again.
+        removed = tombstone_keys(datablock.name)
+        if removed:
+            data['removed'] = [f"{info}\t{frame}\t{digest}"
+                               for info, frame, digest in sorted(removed)]
+        return data
 
     @staticmethod
     def load(data: dict, datablock: object):
@@ -575,6 +636,21 @@ class BlAnnotation(ReplicatedDatablock):
                     f"the other peer")
         _remote_stroke_keys[name] = incoming
 
+        tombstones = set(tombstone_keys(name))
+        incoming_tombstones = set()
+        for item in data.get('removed', []):
+            parts = str(item).split('\t', 2)
+            if len(parts) == 3:
+                try:
+                    incoming_tombstones.add(
+                        (parts[0], int(parts[1]), parts[2]))
+                except ValueError:
+                    continue
+        tombstones.update(incoming_tombstones)
+        # A deletion seen in a commit is ours from now on: if a third peer
+        # sends that stroke back, it must be dropped again.
+        add_tombstones(name, incoming_tombstones)
+
         local_layers = {layer.info: layer for layer in datablock.layers}
 
         for layer_data in data.get('layers', []):
@@ -603,6 +679,15 @@ class BlAnnotation(ReplicatedDatablock):
                         continue
                     load_stroke(stroke_data, frame.strokes.new())
                     existing.add(key)
+
+        # Tombstones are applied last: the dump still lists the erased strokes
+        # of whichever peer had not erased them yet, and removing them before
+        # the merge would let the merge add them straight back.
+        if tombstones:
+            erased = _remove_strokes(datablock, tombstones)
+            if erased:
+                logging.info(
+                    f"Annotation {name}: applied {erased} explicit delete(s)")
 
         # Bind to the receiving scenes so the notes are actually drawn and so
         # the datablock keeps a user instead of vanishing on the next save.

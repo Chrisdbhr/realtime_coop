@@ -159,7 +159,8 @@ def snapshot():
     }
 
 
-def pump(operators_module, seconds, interval=0.1, label="", on_tick=None):
+def pump(operators_module, seconds, interval=0.1, label="", on_tick=None,
+         quiet=False):
     """Drive every registered timer for a wall-clock duration.
 
     view_layer.update() does not deliver depsgraph updates to handlers in
@@ -188,9 +189,28 @@ def pump(operators_module, seconds, interval=0.1, label="", on_tick=None):
 
     if errors:
         print(f"[pump] {label} timer errors: {json.dumps(errors)}")
-    else:
+    elif not quiet:
         print(f"[pump] {label} {ticks} ticks, no timer errors")
     return errors
+
+
+def wait_marker_pumping(operators_module, run_dir, name, timeout=120,
+                        interval=0.5):
+    """Wait for a marker while keeping the session timers running.
+
+    A plain wait blocks the event loop, so commits that arrive meanwhile are
+    never applied and the peer falls behind exactly like it would not in the
+    GUI. The host and the two clients use this whenever they wait for each
+    other.
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if os.path.exists(os.path.join(run_dir, name)):
+            print(f"[wait] marker {name} seen")
+            return True
+        pump(operators_module, interval, quiet=True)
+    print(f"[wait] marker {name} NOT seen after {timeout}s")
+    return False
 
 
 def session_state():

@@ -115,3 +115,29 @@ Both sides log per cycle `nodes`, `annotations`, `strokes` and `state`, so a
 leak shows up as a rising node or annotation count. Compare the two snapshots
 with `compare_snapshots.py` afterwards; each cache folder should stay in the
 kilobytes.
+
+## Three peers
+
+`three_host.py` and two `three_client.py` processes (ports stay free, profiles
+`cfg-a`, `cfg-b`, `cfg-c`) cover what two peers cannot: a third replica echoing
+a stroke after it was erased.
+
+```powershell
+$env:RC_RUN = "$env:TEMP\opencode\rc-test\run-three"
+$env:RC_PORT = "5680"
+# host: cfg-a
+Start-Process $b -ArgumentList @("--background", "--python", "three_host.py") -WindowStyle Hidden
+
+Start-Sleep -Seconds 4
+$env:RC_PEER = "coala"   # cfg-b
+Start-Process $b -ArgumentList @("--background", "--python", "three_client.py") -WindowStyle Hidden
+$env:RC_PEER = "dora"    # cfg-c
+Start-Process $b -ArgumentList @("--background", "--python", "three_client.py") -WindowStyle Hidden
+```
+
+Both clients draw into their own layer at the same time; coala then erases one
+of dora's strokes and the host waits for both to settle before exiting (a host
+that leaves first kills the server and a client snapshots stale notes). Compare
+`three-host.json` with `three-coala.json` and `three-dora.json`, all three must
+match. Waiting is done with `wait_marker_pumping()`, which keeps the timers
+running while a peer waits — a plain sleep does not apply incoming commits.

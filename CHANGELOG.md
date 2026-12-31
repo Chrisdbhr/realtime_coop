@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.9.9
+
+- **The session indicator is a green dot.** It used to draw the state name in
+  the viewport and kept showing "DISCONNECTED" after a session ended. Now a
+  small green disc is drawn while the session is active and nothing at all when
+  it is not. The position and size controls are unchanged; the draw handler is
+  guarded so a GPU failure cannot break the overlay.
+- **"Only my annotation layer"**: a toggle in the overlay panel hides every
+  other peer's layer in your viewport (the local hide flag, so it never reaches
+  their side). One click brings everyone back.
+- **Annotation commits travel as deltas.** `BlAnnotation.use_delta` makes a
+  push send the DeepDiff against the previous commit instead of every stroke of
+  every layer; the receiver rebuilds the full dump before loading, so the merge,
+  erase and per-user layer logic is unchanged.
+- **Erasing with three peers.** A stroke erased here came right back from a peer
+  that had not applied the deletion yet, and the set-difference merge could not
+  delete a stroke that peer had drawn itself. Erased strokes now travel as
+  tombstones for the rest of the session, are re-applied whenever an incoming
+  commit still carries them, and are remembered when they arrive from another
+  peer. New harness `three_host.py` / `three_client.py`: host, coala and dora
+  draw at the same time into their own layers, coala erases a dora stroke, all
+  three snapshots match.
+
 ## 0.9.8
 
 - **The layer eye toggle is local again.** The hide flag travelled with the

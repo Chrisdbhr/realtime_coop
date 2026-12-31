@@ -192,6 +192,7 @@ class AnnotationUpdates(Timer):
     def __init__(self, timeout=0.4):
         self._signatures = {}
         self._committed = {}
+        self._stroke_keys = {}
         self._blocked = set()
         self._settings = utils.get_preferences()
 
@@ -252,7 +253,7 @@ class AnnotationUpdates(Timer):
                 if node is not None:
                     alive.add(node.uuid)
 
-        for cache in (self._signatures, self._committed):
+        for cache in (self._signatures, self._committed, self._stroke_keys):
             for key in list(cache):
                 if key not in alive:
                     del cache[key]
@@ -272,7 +273,8 @@ class AnnotationUpdates(Timer):
             return
 
         from .bl_types.bl_annotation import (
-            annotation_point_count, annotation_stroke_count, annotation_uuid)
+            add_tombstones, annotation_point_count, annotation_stroke_count,
+            annotation_stroke_keys, annotation_uuid)
 
         alive = set()
 
@@ -287,6 +289,17 @@ class AnnotationUpdates(Timer):
             node = session.repository.graph.get(uuid)
             if node is None:
                 continue
+
+            # Strokes missing since the previous tick were erased locally.
+            # Recorded right away, not at commit time: a commit from another
+            # peer can arrive while the signature is still settling, and it
+            # would merge the erased stroke straight back before it was ever
+            # known to be deleted.
+            current_keys = annotation_stroke_keys(datablock)
+            previous_keys = self._stroke_keys.get(uuid)
+            if previous_keys is not None:
+                add_tombstones(datablock.name, previous_keys - current_keys)
+            self._stroke_keys[uuid] = current_keys
 
             signature = self._annotation_signature(datablock)
             previous = self._signatures.get(uuid)
@@ -330,6 +343,8 @@ class AnnotationUpdates(Timer):
                 continue
             self._blocked.discard(uuid)
 
+            # The tombstones were recorded above; the dump carries them, so the
+            # peer applies the deletion even for a stroke it drew itself.
             started = time.perf_counter()
             try:
                 porcelain.commit(session.repository, uuid)
@@ -355,7 +370,7 @@ class AnnotationUpdates(Timer):
             )
 
         # An annotation deleted locally must not keep a cache entry forever.
-        for cache in (self._signatures, self._committed):
+        for cache in (self._signatures, self._committed, self._stroke_keys):
             for key in list(cache):
                 if key not in alive:
                     del cache[key]

@@ -647,6 +647,13 @@ class SessionProps(bpy.types.PropertyGroup):
         description='Enable overlay drawing module',
         default=True,
     )  # type:ignore
+    own_layer_only: bpy.props.BoolProperty(
+        name="Only my annotation layer",
+        description=(
+            "Hide the annotation layers of the other peers in this viewport. "
+            "Local only: the other side keeps seeing every layer"),
+        default=False,
+    )  # type:ignore
     presence_show_selected: bpy.props.BoolProperty(
         name="Show selected objects",
         description='Enable selection overlay ',

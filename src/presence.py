@@ -26,10 +26,10 @@ import gpu
 import mathutils
 from bpy_extras import view3d_utils
 from gpu_extras.batch import batch_for_shader
-from replication.constants import STATE_ACTIVE, STATE_INITIAL
+from replication.constants import STATE_ACTIVE
 from replication.interface import session
 
-from .utils import find_from_attr, get_preferences, get_state_str
+from .utils import find_from_attr, get_preferences
 
 # Helper functions
 
@@ -492,6 +492,13 @@ class UserModeWidget(Widget):
 
 
 class SessionStatusWidget(Widget):
+    """A single dot while the session is connected: green means active.
+
+    It used to draw the state name as text, which stayed on screen after a
+    disconnect ("DISCONNECTED" over the viewport) and took space. The dot is
+    only drawn while a session is active; a disconnected client shows nothing.
+    """
+
     draw_type = 'POST_PIXEL'
 
     def __init__(self):
@@ -502,27 +509,64 @@ class SessionStatusWidget(Widget):
         return getattr(bpy.context.window_manager, 'session', None)
 
     def poll(self):
-        return self.settings and self.settings.presence_show_session_status and \
-            self.settings.enable_presence
+        settings = self.settings
+        if not settings:
+            return False
+        return bool(settings.presence_show_session_status
+                    and settings.enable_presence
+                    and session.state == STATE_ACTIVE)
 
     def draw(self):
-        text_scale = self.preferences.presence_hud_scale
-        ui_scale = bpy.context.preferences.view.ui_scale
-        color = [1, 1, 0, 1]
-        state = session.state
-        state_str = f"{get_state_str(state)}"
+        # A draw handler that raises spams the console every redraw and breaks
+        # the overlay; a missing dot is bad, a broken viewport worse.
+        try:
+            text_scale = self.preferences.presence_hud_scale
+            ui_scale = bpy.context.preferences.view.ui_scale
+            radius = max(3.5, 4.0 * text_scale * ui_scale)
+            hpos = (self.preferences.presence_hud_hpos*bpy.context.area.width)/100
+            vpos = (self.preferences.presence_hud_vpos*bpy.context.area.height)/100
+        except Exception:
+            logging.debug("Session status position failed:\n"
+                          + traceback.format_exc())
+            return
 
-        if state == STATE_ACTIVE:
-            color = [0, 1, 0, 1]
-        elif state == STATE_INITIAL:
-            color = [1, 0, 0, 1]
-        hpos = (self.preferences.presence_hud_hpos*bpy.context.area.width)/100
-        vpos = (self.preferences.presence_hud_vpos*bpy.context.area.height)/100
+        try:
+            draw_disc(hpos + radius, vpos + radius, radius, (0.2, 0.9, 0.35, 1.0))
+            return
+        except Exception:
+            logging.debug("Session status disc failed:\n"
+                          + traceback.format_exc())
 
-        blf.position(0, hpos, vpos, 0)
-        blf.size(0, int(text_scale*ui_scale))
-        blf.color(0, color[0], color[1], color[2], color[3])
-        blf.draw(0,  state_str)
+        # Fallback for a GPU context that refuses the built-in shader: a text
+        # bullet in the same colour, cheap and dependency free.
+        try:
+            blf.position(0, hpos, vpos, 0)
+            blf.size(0, int(radius * 2))
+            blf.color(0, 0.2, 0.9, 0.35, 1.0)
+            blf.draw(0, "\u25cf")
+        except Exception:
+            logging.debug("Session status fallback failed:\n"
+                          + traceback.format_exc())
+
+
+def draw_disc(x, y, radius, color, segments=24):
+    """Filled circle in POST_PIXEL coordinates."""
+    vertices = [(x, y)]
+    for index in range(segments + 1):
+        angle = 2.0 * math.pi * index / segments
+        vertices.append((x + math.cos(angle) * radius,
+                         y + math.sin(angle) * radius))
+    indices = [(0, index, index + 1) for index in range(1, segments + 1)]
+
+    shader = gpu.shader.from_builtin('UNIFORM_COLOR')
+    batch = batch_for_shader(shader, 'TRIS', {"pos": vertices}, indices=indices)
+    gpu.state.blend_set('ALPHA')
+    try:
+        shader.bind()
+        shader.uniform_float("color", color)
+        batch.draw(shader)
+    finally:
+        gpu.state.blend_set('NONE')
 
 
 class DrawFactory(object):

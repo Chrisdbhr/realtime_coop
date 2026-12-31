@@ -53,10 +53,12 @@ from .timers import timers_registry
 # imported on 4.x, where annotations live inside grease pencil objects.
 if hasattr(bpy.types, 'Annotation'):
     from .bl_types.bl_annotation import (ensure_annotation_node,
-                                         reset_remote_snapshots)
+                                         reset_remote_snapshots,
+                                         set_own_layer_only)
 else:
     ensure_annotation_node = None
     reset_remote_snapshots = None
+    set_own_layer_only = None
 
 
 deleyables = []
@@ -1005,6 +1007,38 @@ class SessionSaveBackupOperator(bpy.types.Operator, ExportHelper):
         return session.state == STATE_ACTIVE
 
 
+class SessionOwnLayerOnlyOperator(bpy.types.Operator):
+    bl_idname = "wm.session_own_layer_only"
+    bl_label = "Only my annotation layer"
+    bl_description = (
+        "Toggle the other peers' annotation layers in this viewport. Local "
+        "only: the other side keeps seeing every layer")
+
+    @classmethod
+    def poll(cls, context):
+        return hasattr(bpy.types, 'Annotation')
+
+    def execute(self, context):
+        if set_own_layer_only is None:
+            self.report({'ERROR'}, "Annotations are not available")
+            return {'CANCELLED'}
+
+        runtime_settings = context.window_manager.session
+        runtime_settings.own_layer_only = not runtime_settings.own_layer_only
+        enabled = runtime_settings.own_layer_only
+        username = utils.get_preferences().username
+
+        for annotation in bpy.data.annotations:
+            set_own_layer_only(annotation, username, enabled)
+
+        self.report(
+            {'INFO'},
+            "Showing only my annotation layer" if enabled
+            else "Showing every annotation layer")
+        logging.info(f"Own layer only: {enabled} ({username})")
+        return {'FINISHED'}
+
+
 class SessionStopAutoSaveOperator(bpy.types.Operator):
     bl_idname = "wm.session_stop_autosave"
     bl_label = "Cancel auto-save"
@@ -1406,6 +1440,7 @@ classes = (
     SessionPresetServerEdit,
     SessionPresetServerRemove,
     CleanupAnnotationsOperator,
+    SessionOwnLayerOnlyOperator,
     RefreshServerStatus,
     GetDoc,
     FirstLaunch,

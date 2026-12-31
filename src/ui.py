@@ -758,6 +758,15 @@ class VIEW3D_PT_overlay_session(bpy.types.Panel):
             text_scale.active = settings.presence_show_session_status
             text_scale.prop(pref, "presence_hud_scale", expand=True)
 
+        if hasattr(bpy.types, 'Annotation'):
+            row = layout.row()
+            row.operator(
+                "wm.session_own_layer_only",
+                text="Show every annotation layer" if settings.own_layer_only
+                else "Only my annotation layer",
+                icon='HIDE_OFF' if settings.own_layer_only else 'HIDE_ON',
+                depress=settings.own_layer_only)
+
 
 class SESSION_UL_network(bpy.types.UIList):
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index, flt_flag):

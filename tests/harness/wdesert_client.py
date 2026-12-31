@@ -146,6 +146,15 @@ for layer in shared_notes.layers:
         print("[client] phase D hid the coala layer locally")
         break
 
+bpy.ops.wm.session_own_layer_only()
+H.pump(OPS, 4, label="own-layer-only")
+print("[client] own layer only:",
+      [(l.info, bool(l.annotation_hide)) for l in shared_notes.layers])
+bpy.ops.wm.session_own_layer_only()
+H.pump(OPS, 4, label="show-all-layers")
+print("[client] all layers:",
+      [(l.info, bool(l.annotation_hide)) for l in shared_notes.layers])
+
 for name, mutate in (
         ("HostCone", lambda o: setattr(o.location, "z", o.location.z + 2.0)),
         ("HostCubeB", lambda o: setattr(o.scale, "x", 1.6)),

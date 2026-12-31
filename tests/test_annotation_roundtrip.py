@@ -126,6 +126,20 @@ def main():
         len(target.layers[0].frames[0].strokes) == before_erase)
     BA.reset_remote_snapshots()
 
+    # A tombstone deletes a stroke the receiver drew itself. Set difference
+    # cannot: the eraser never sent that stroke, so it is not in the "what the
+    # peer used to send" set. This is the three-peer case.
+    BA.BlAnnotation.load(dumped, target)
+    frame = target.layers[0].frames[0]
+    before_tombstone = len(frame.strokes)
+    victim = BA.stroke_key(frame.strokes[0])
+    tomb = copy.deepcopy(dumped)
+    tomb["removed"] = [f"Layer1\t{frame.frame_number}\t{victim}"]
+    BA.BlAnnotation.load(tomb, target)
+    checks["tombstone deletes the stroke"] = (
+        len(target.layers[0].frames[0].strokes) == before_tombstone - 1)
+    BA.reset_remote_snapshots()
+
     signature = BA.annotation_signature(src)
     checks["signature is stable"] = BA.annotation_signature(src) == signature
 
@@ -318,7 +332,22 @@ def main():
     checks["second user gets own layer"] = (
         other is not None
         and [l.info for l in layer_ann.layers] == ["Layer1", "chris", "coala"])
+
+    BA.set_own_layer_only(layer_ann, "chris", True)
+    checks["own layer only hides the others"] = (
+        [bool(l.annotation_hide) for l in layer_ann.layers] == [True, False, True])
+    checks["own layer only keeps mine visible"] = (
+        layer_ann.layers[1].annotation_hide is False)
+    BA.set_own_layer_only(layer_ann, "chris", False)
+    checks["show every layer again"] = (
+        [bool(l.annotation_hide) for l in layer_ann.layers] == [False, False, False])
     bpy.data.annotations.remove(layer_ann)
+    checks["annotation commits use deltas"] = bool(BA.BlAnnotation.use_delta)
+
+    presence = __import__(f"{package}.presence",
+                          fromlist=["SessionStatusWidget"])
+    checks["status dot is hidden when disconnected"] = (
+        presence.SessionStatusWidget().poll() is False)
 
     failed = [name for name, ok in checks.items() if not ok]
     for name, ok in checks.items():

@@ -57,17 +57,19 @@ What is actually missing is per-type confidence and the gaps below:
 - [x] The maintenance prune looks nodes up in the repository instead of assuming
   a name-derived uuid; it no longer wipes the push cache every tick (which made
   annotations stop syncing after the first commit).
-- [x] Erasing a stroke and dragging its points now propagate. A commit still
-  carries the full annotation, but the receiver also gets the set of strokes
-  that peer used to have, so it removes what disappeared. Strokes drawn locally
-  since the last commit are not in that set and survive; the set is cleared when
-  a session starts, so a joining peer with an older file cannot delete notes.
-  Known limit: if both peers keep drawing while one erases, the last push wins
-  for the erased stroke — the eraser must stop drawing on that annotation for
-  the deletion to land.
-- [ ] Add `compute_delta()` so a commit sends only the changed layer/frame.
-  Today a commit dumps every stroke of every frame, and the full push on a
-  rejoin sends everything.
+- [x] Erasing a stroke and dragging its points now propagate. The receiver gets
+  the set of strokes that peer used to have and removes what disappeared, and
+  erased strokes also travel as tombstones that are re-applied when another
+  peer's commit still carries them — with three peers a stroke erased here
+  arrives back from a peer that had not applied the deletion yet. Strokes drawn
+  locally since the last commit are not in that set and survive; everything is
+  cleared when a session starts, so a joining peer with an older file cannot
+  delete notes.
+- [x] Commits travel as DeepDiff deltas (`BlAnnotation.use_delta`), so a stroke
+  added to one layer no longer resends every stroke of every frame. The
+  receiver rebuilds the full dump before loading.
+- [ ] The full push that refreshes the server snapshot on a rejoin still sends
+  the whole annotation.
 - [ ] Ownership policy: the timer locks only while a stroke is pending and
   unlocks after the push, so two peers editing the same annotation alternate.
   Decide whether a stolen lock should warn the user.
