@@ -72,6 +72,18 @@ JOIN_RETRY_LIMIT = 4
 JOIN_RETRY_DELAY = 2.5
 join_retry_count = 0
 
+ONLINE_ACCESS_MESSAGE = (
+    "Online access is disabled in Blender (Preferences > System > Network). "
+    "Realtime Coop needs it to reach the other machine.")
+
+
+def online_access_enabled():
+    """Blender's own online-access switch, required by the extension platform.
+
+    https://docs.blender.org/manual/en/latest/advanced/extensions/addons.html
+    """
+    return bool(getattr(bpy.app, "online_access", True))
+
 
 def draw_user(username, metadata, radius=0.01, intensity=10.0):
     view_corners = metadata.get("view_corners")
@@ -364,6 +376,10 @@ class SessionJoinOperator(bpy.types.Operator):
     def execute(self, context):
         global deleyables
 
+        if not online_access_enabled():
+            self.report({'ERROR'}, ONLINE_ACCESS_MESSAGE)
+            return {'CANCELLED'}
+
         settings = utils.get_preferences()
         users = bpy.data.window_managers['WinMan'].online_users
         active_server = get_active_server_preset(context)
@@ -431,6 +447,10 @@ class SessionHostOperator(bpy.types.Operator):
 
     def execute(self, context):
         global deleyables
+
+        if not online_access_enabled():
+            self.report({'ERROR'}, ONLINE_ACCESS_MESSAGE)
+            return {'CANCELLED'}
 
         settings = utils.get_preferences()
         users = bpy.data.window_managers['WinMan'].online_users

@@ -27,6 +27,10 @@ def configure(username, port, cache_dir):
     prefs.host_use_server_password = False
     prefs.host_use_admin_password = False
     prefs.connection_timeout = 15000
+    # The add-on refuses to host or join when Blender's online-access switch is
+    # off (extension platform requirement). A GUI user has it on by default;
+    # these profiles are created headless and may carry it off.
+    bpy.context.preferences.system.use_online_access = True
     # update_directory rejects a non-empty directory, so give every run a
     # fresh empty one instead of reusing a previous run's cache.
     os.makedirs(cache_dir, exist_ok=True)

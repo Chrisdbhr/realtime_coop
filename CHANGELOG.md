@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.10
+
+- **Store submission prep.** The manifest now credits the upstream author and
+  the fork maintainer (`copyright`, `maintainer = "ChrisJogos"`) and links a
+  public support tracker. The display name stays "Realtime Coop Creation": the
+  extension platform forbids the word "Blender" in an extension name.
+- **Online access is respected.** Hosting and joining are refused with an
+  explanatory error when `bpy.app.online_access` is off, which the extension
+  platform requires from add-ons that use the network permission.
+
 ## 0.9.9
 
 - **The session indicator is a green dot.** It used to draw the state name in

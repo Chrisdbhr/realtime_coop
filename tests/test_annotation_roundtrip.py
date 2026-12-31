@@ -349,6 +349,23 @@ def main():
     checks["status dot is hidden when disconnected"] = (
         presence.SessionStatusWidget().poll() is False)
 
+    # The extension platform requires network add-ons to respect Blender's
+    # online-access switch; hosting must refuse instead of binding a socket.
+    # bpy.ops raises the reported error as RuntimeError in background mode.
+    system = bpy.context.preferences.system
+    previous_access = system.use_online_access
+    message = ""
+    try:
+        system.use_online_access = False
+        try:
+            bpy.ops.wm.session_host()
+        except RuntimeError as e:
+            message = str(e)
+    finally:
+        system.use_online_access = previous_access
+    checks["host refuses without online access"] = (
+        "Online access is disabled" in message)
+
     failed = [name for name, ok in checks.items() if not ok]
     for name, ok in checks.items():
         print(f"[{'ok' if ok else 'FAIL'}] {name}")
